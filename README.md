@@ -1,154 +1,138 @@
-# Dockerized Web Server
+# Automated CI/CD Deployment and Monitoring Platform for a Dockerized Nginx Website
 
-A static website served by **Nginx inside a Docker container**, managed with Docker Compose. This project includes a custom 404 page, health checks, restart policies, and read-only volume mounts.
+## 1. Project Overview
 
-## Overview
+This project focuses on building an automated CI/CD deployment and monitoring platform for a Dockerized Nginx website.
 
-This project demonstrates how to build, configure, and run a containerized web server using Docker and Nginx.
+The solution uses GitHub Actions to automate continuous integration, Docker to build container images, and GitHub Container Registry (GHCR) to store versioned images.
 
-## Technologies
+The website is deployed using Docker Compose on an Ubuntu virtual machine. Prometheus and Grafana are used to monitor system resources and website availability.
 
-- **HTML, CSS & JavaScript** — Website structure, styling, and interactivity
-- **Nginx** — Serves the website and handles HTTP requests
-- **Docker** — Builds images and runs containers
-- **Docker Compose** — Configures and manages the service
-- **Git & GitHub** — Version control and project hosting
+The main goal is to demonstrate how modern DevOps tools can work together to create a reliable and repeatable deployment process.
 
-## Project Structure
+## 2. Project Objectives
+
+The main objectives are:
+
+- Build and run a website using Docker and Nginx.
+- Automate validation and image building with GitHub Actions.
+- Publish Docker images to GitHub Container Registry.
+- Deploy the website using Docker Compose on Ubuntu.
+- Monitor CPU, memory, disk usage, and website availability.
+- Implement container health checks.
+- Investigate automated deployment and rollback strategies.
+
+## 3. Technologies Used
+
+| Technology | Purpose |
+|---|---|
+| HTML, CSS and JavaScript | Website frontend |
+| Nginx | Web server |
+| Docker | Containerization |
+| Docker Compose | Container management |
+| Git and GitHub | Version control and source code hosting |
+| GitHub Actions | CI/CD automation |
+| GitHub Container Registry | Docker image storage |
+| Ubuntu | Deployment environment |
+| Prometheus | Metrics collection |
+| Grafana | Monitoring dashboards |
+| Node Exporter | System metrics |
+| Blackbox Exporter | Website availability checks |
+
+## 4. Project Structure
 
 ```text
-my-webserver-image/
+docker-web-cicd/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── html/
-│   ├── index.html
-│   ├── style.css
-│   ├── script.js
-│   └── 404.html
 ├── nginx/
-│   └── default.conf
-├── .dockerignore
-├── .gitignore
+├── monitoring/
+│   ├── prometheus.yml
+│   └── compose.yaml
 ├── Dockerfile
 ├── compose.yaml
+├── compose.deploy.yaml
 └── README.md
 ```
 
-| File or folder | Purpose |
-|---|---|
-| `html/` | Website files |
-| `html/index.html` | Main webpage |
-| `html/style.css` | Website styling |
-| `html/script.js` | Adds website interactivity, including product filters, mobile navigation, and a demo cart counter |
-| `html/404.html` | Custom missing-page content |
-| `nginx/default.conf` | Nginx server configuration |
-| `Dockerfile` | Defines how the image is built |
-| `compose.yaml` | Configures ports, volumes, health checks, and restart policy |
-| `.dockerignore` | Excludes selected files from the build context |
-| `.gitignore` | Specifies files Git should ignore |
+## 5. System Architecture
 
-## How It Works
+The project consists of three main parts:
 
-1. Docker builds an image using `nginx:1.31.7-alpine` as its base image.
-2. The Dockerfile copies the website files and custom Nginx configuration into the image.
-3. Docker Compose configures the service, including port mapping, read-only volume mounts, and a health check.
-4. Port `8082` on the host maps to port `80` inside the container.
-5. Read-only mounts make local HTML, CSS, JavaScript, and Nginx configuration files available to the running container during development.
-6. Nginx serves a custom 404 page for missing URLs.
-7. Docker periodically checks whether Nginx responds to a local HTTP request.
-8. The `unless-stopped` restart policy allows Docker to restart the service after unexpected stops.
+1. **Source code:** The website and configuration files are stored in GitHub.
+2. **CI/CD pipeline:** GitHub Actions validates the project, builds Docker images, and publishes them to GHCR.
+3. **Deployment and monitoring:** Ubuntu runs the website using Docker Compose. Prometheus collects metrics, while Grafana displays monitoring dashboards.
 
-## Getting Started
+## 6. Continuous Integration and Delivery
 
-### Prerequisites
+GitHub Actions is used to automate the build process.
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- Git
+The pipeline is designed to:
 
-### 1. Clone the repository
+- Run when changes are pushed to the main branch.
+- Validate the Nginx configuration.
+- Build the Docker image.
+- Publish the image to GitHub Container Registry.
+- Tag images with `latest` and a commit SHA.
 
-```bash
-git clone https://github.com/Eriksomethingsomething/my-webserver-image.git
-cd my-webserver-image
-```
+This makes it possible to identify and use specific versions of the application.
 
-### 2. Build and start the website
+## 7. Docker Deployment
 
-```bash
-docker compose up -d --build
-```
+The website is packaged as a Docker image and deployed on an Ubuntu virtual machine using Docker Compose.
 
-### 3. Open the website
+The deployment configuration includes:
 
-Visit [http://localhost:8082](http://localhost:8082).
+- A Docker image hosted on GHCR.
+- Port mapping from host port `8082` to container port `80`.
+- Automatic restart policy.
+- Container health checks.
 
-### 4. Test the custom 404 page
+The website can be accessed at:
 
-Visit [http://localhost:8082/doesnotexist](http://localhost:8082/doesnotexist).
+`http://localhost:8082`
 
-The request should return an HTTP `404 Not Found` status and display the custom error page.
+When accessing it from another device, use the IP address of the Ubuntu virtual machine instead of `localhost`.
 
-### 5. Check container health
+## 8. Monitoring
 
-```bash
-docker compose ps
-```
+The monitoring platform uses Prometheus and Grafana.
 
-The service should eventually report `healthy` if the health check succeeds.
+The monitoring stack includes:
 
-### 6. View logs
+- **Prometheus:** Collects and stores metrics.
+- **Grafana:** Displays metrics in dashboards.
+- **Node Exporter:** Collects CPU, memory, and disk metrics from Ubuntu.
+- **Blackbox Exporter:** Checks whether the website responds successfully.
 
-```bash
-docker compose logs
-```
+The goal is to monitor both the server and the availability of the website.
 
-To show only the latest 30 lines:
+## 9. Testing and Verification
 
-```bash
-docker compose logs --tail=30
-```
+The project includes several tests:
 
-### 7. Validate the Nginx configuration
+- Validate the Nginx configuration.
+- Build the Docker image.
+- Check container health.
+- Verify that the website returns HTTP 200.
+- Check that Prometheus collects metrics.
+- Verify that Grafana displays monitoring data.
+- Check website availability using Blackbox Exporter.
 
-```bash
-docker compose run --rm website nginx -t
-```
+## 10. Future Improvements
 
-This checks the Nginx configuration using a temporary container with the Compose service configuration.
+Possible improvements include:
 
-### 8. Stop the website
+- Fully automated deployment after a successful CI pipeline.
+- Automated rollback to a previous working image.
+- Grafana dashboard provisioning through configuration files.
+- Infrastructure configuration using Ansible.
+- Improved deployment security and secrets management.
 
-```bash
-docker compose down
-```
-
-## Features
-
-- Static website served by Nginx
-- Version-tagged Alpine-based Nginx image
-- Custom Nginx configuration
-- Custom 404 page
-- JavaScript-powered frontend interactions
-- Demo cart counter (no real checkout or payment processing)
-- Docker Compose service management
-- Port mapping (`8082:80`)
-- Read-only volume mounts
-- Automatic restart policy
-- Container health check
-- Git and GitHub version control
-
-## Learning Objectives
-
-This project provides hands-on experience with:
-
-- Building Docker images and running containers
-- Managing services with Docker Compose
-- Understanding ports, volumes, and health checks
-- Configuring and troubleshooting Nginx
-- Testing HTTP status codes and server configuration
-- Tracking changes with Git and GitHub
-- Preparing a containerized application for automated testing and CI/CD
-
-## Author
+## 11. Author
 
 **Erik Andersen**
 
-*Built as a hands-on project to learn Docker, web servers, and version control.*
+This project was developed as part of a practical DevOps learning project, focusing on containerization, CI/CD automation, deployment, and monitoring.
