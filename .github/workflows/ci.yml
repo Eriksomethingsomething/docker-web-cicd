@@ -1,4 +1,4 @@
-
+```yaml
 name: CI/CD Pipeline
 
 on:
@@ -35,9 +35,10 @@ jobs:
       - name: Validate Prometheus configuration
         run: |
           docker run --rm \
+            --entrypoint promtool \
             -v "$PWD/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
             prom/prometheus:latest \
-            promtool check config /etc/prometheus/prometheus.yml
+            check config /etc/prometheus/prometheus.yml
 
       - name: Build Docker image
         run: docker build -t nginx-website:test .
@@ -86,7 +87,8 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           docker compose -p docker-web-cicd -f compose.yaml pull
-          docker rm -f docker-nginx-website-1 nginx-website || true
+          docker rm -f docker-nginx-website-1 || true
+          docker rm -f nginx-website || true
           docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate
 
       - name: Verify website deployment
@@ -102,3 +104,4 @@ jobs:
           echo "Website did not become healthy."
           docker compose -p docker-web-cicd -f compose.yaml ps
           exit 1
+```
