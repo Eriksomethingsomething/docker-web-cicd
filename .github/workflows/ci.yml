@@ -1,3 +1,4 @@
+
 name: CI/CD Pipeline
 
 on:
@@ -40,3 +41,24 @@ jobs:
           docker build -t "$IMAGE:latest" -t "$IMAGE:$GITHUB_SHA" .
           docker push "$IMAGE:latest"
           docker push "$IMAGE:$GITHUB_SHA"
+
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Deploy website
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker compose -p docker-web-cicd pull
+          docker rm -f nginx-website || true
+          docker compose -p docker-web-cicd up -d --remove-orphans
+
