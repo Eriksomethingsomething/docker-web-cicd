@@ -6,7 +6,7 @@ This project focuses on building an automated CI/CD deployment and monitoring pl
 
 The solution uses GitHub Actions to automate continuous integration, Docker to build container images, and GitHub Container Registry (GHCR) to store versioned images.
 
-The website is deployed using Docker Compose on an Ubuntu virtual machine. Prometheus and Grafana are used to monitor system resources and website availability.
+The website is deployed automatically using Docker Compose on an Ubuntu virtual machine. Prometheus and Grafana are used to monitor system resources and website availability.
 
 The main goal is to demonstrate how modern DevOps tools can work together to create a reliable and repeatable deployment process.
 
@@ -67,7 +67,7 @@ The project consists of three main parts:
 
 ## 6. Continuous Integration and Delivery
 
-GitHub Actions is used to automate the build process.
+GitHub Actions is used to automate the build and deployment process.
 
 The pipeline is designed to:
 
@@ -76,6 +76,7 @@ The pipeline is designed to:
 - Build the Docker image.
 - Publish the image to GitHub Container Registry.
 - Tag images with `latest` and a commit SHA.
+- Deploy the latest version to the Ubuntu virtual machine using a self-hosted GitHub Actions runner.
 
 This makes it possible to identify and use specific versions of the application.
 
@@ -90,11 +91,29 @@ The deployment configuration includes:
 - Automatic restart policy.
 - Container health checks.
 
+### Website access
+
+The Ubuntu virtual machine currently uses the IP address `192.168.116.128`.
+
 The website can be accessed at:
 
-`http://localhost:8082`
+**http://192.168.116.128:8082**
 
-When accessing it from another device, use the IP address of the Ubuntu virtual machine instead of `localhost`.
+### Ubuntu server services
+
+| Service | URL |
+|---|---|
+| Website | http://192.168.116.128:8082 |
+| Prometheus | http://192.168.116.128:9090 |
+| Grafana | http://192.168.116.128:3000 |
+
+**Note:** The Ubuntu virtual machine receives its IP address dynamically through VMware networking. The address may change after a restart. If access stops working, check the current IP address in Ubuntu using:
+
+```bash
+ip -4 addr show enp2s0
+```
+
+Update the URLs in this documentation if the IP address changes.
 
 ## 8. Monitoring
 
@@ -120,16 +139,17 @@ The project includes several tests:
 - Check that Prometheus collects metrics.
 - Verify that Grafana displays monitoring data.
 - Check website availability using Blackbox Exporter.
+- Verify successful GitHub Actions build and deployment jobs.
 
 ## 10. Future Improvements
 
 Possible improvements include:
 
-- Fully automated deployment after a successful CI pipeline.
 - Automated rollback to a previous working image.
 - Grafana dashboard provisioning through configuration files.
 - Infrastructure configuration using Ansible.
 - Improved deployment security and secrets management.
+- A stable IP address or hostname for the Ubuntu virtual machine.
 
 ## 11. Author
 
