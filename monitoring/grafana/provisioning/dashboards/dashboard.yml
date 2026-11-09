@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: 'Project dashboards'
+    orgId: 1
+    folder: 'Project Monitoring'
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
