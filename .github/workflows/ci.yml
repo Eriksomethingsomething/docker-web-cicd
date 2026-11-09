@@ -1,4 +1,3 @@
-
 name: CI/CD Pipeline
 
 on:
@@ -19,7 +18,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Pull Nginx image
         run: docker pull nginx:alpine
@@ -49,7 +48,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Login to GitHub Container Registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -61,4 +60,3 @@ jobs:
           docker compose -p docker-web-cicd pull
           docker rm -f nginx-website || true
           docker compose -p docker-web-cicd up -d --remove-orphans
-
