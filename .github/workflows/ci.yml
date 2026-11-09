@@ -1,3 +1,4 @@
+
 name: CI/CD Pipeline
 
 on:
@@ -20,18 +21,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Pull Nginx image
-        run: docker pull nginx:alpine
+      - name: Validate Docker Compose files
+        run: |
+          docker compose -f compose.yaml config -q
+          docker compose -p monitoring -f monitoring/compose.yaml config -q
 
       - name: Validate Nginx configuration
-        run: docker run --rm -v "$PWD/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine nginx -t
+        run: |
+          docker run --rm \
+            -v "$PWD/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" \
+            nginx:alpine nginx -t
+
+      - name: Validate Prometheus configuration
+        run: |
+          docker run --rm \
+            -v "$PWD/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            prom/prometheus:latest \
+            promtool check config /etc/prometheus/prometheus.yml
 
       - name: Build Docker image
         run: docker build -t nginx-website:test .
 
       - name: Login to GitHub Container Registry
         if: github.event_name == 'push'
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Build and push Docker image
         if: github.event_name == 'push'
@@ -51,12 +66,39 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Login to GitHub Container Registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Verify existing network and data volumes
+        run: |
+          docker network inspect docker-nginx_default
+          docker volume inspect monitoring_prometheus_data
+          docker volume inspect monitoring_grafana_data
+
+      - name: Deploy monitoring stack
+        run: |
+          docker compose -p monitoring -f monitoring/compose.yaml pull
+          docker compose -p monitoring -f monitoring/compose.yaml up -d --force-recreate
 
       - name: Deploy website
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker compose -p docker-web-cicd pull
-          docker rm -f nginx-website || true
-          docker compose -p docker-web-cicd up -d --remove-orphans
+          docker compose -p docker-web-cicd -f compose.yaml pull
+          docker rm -f docker-nginx-website-1 nginx-website || true
+          docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate
+
+      - name: Verify website deployment
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8082/ >/dev/null; then
+              echo "Website is responding successfully."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Website did not become healthy."
+          docker compose -p docker-web-cicd -f compose.yaml ps
+          exit 1
