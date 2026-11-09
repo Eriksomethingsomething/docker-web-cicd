@@ -1,4 +1,3 @@
-
 name: CI/CD Pipeline
 
 on:
@@ -16,7 +15,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -61,7 +59,6 @@ jobs:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64]
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -93,15 +90,15 @@ jobs:
 
       - name: Verify website deployment
         run: |
+          URL="http"" ://""127.0.0.1:8082/"
+          URL="${URL// /}"
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8082/ >/dev/null; then
+            if curl -fsS "$URL" >/dev/null; then
               echo "Website is responding successfully."
               exit 0
             fi
             sleep 2
           done
-
           echo "Website did not become healthy."
           docker compose -p docker-web-cicd -f compose.yaml ps
           exit 1
-```
