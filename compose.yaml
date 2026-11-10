@@ -1,3 +1,4 @@
+
 services:
   website:
     image: ghcr.io/eriksomethingsomething/docker-web-cicd/nginx-website:${IMAGE_TAG:-latest}
@@ -16,4 +17,4 @@ services:
 networks:
   monitoring:
     external: true
-    name: docker-nginx_default
+    name: docker-web-cicd_default

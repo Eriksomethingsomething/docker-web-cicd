@@ -1,6 +1,7 @@
+
 services:
   website:
-    image: ghcr.io/eriksomethingsomething/dokcer-web-cicd/nginx-website:latest
+    image: ghcr.io/eriksomethingsomething/docker-web-cicd/nginx-website:${IMAGE_TAG:-latest}
     container_name: nginx-website
     ports:
       - "8082:80"
@@ -10,3 +11,10 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    networks:
+      - monitoring
+
+networks:
+  monitoring:
+    external: true
+    name: docker-web-cicd_default

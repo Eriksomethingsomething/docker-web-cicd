@@ -1,3 +1,4 @@
+
 name: CI/CD Pipeline
 
 on:
@@ -15,6 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -67,7 +69,8 @@ jobs:
   deploy:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, ARM64]
+    runs-on: [self-hosted, linux, X64]
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -79,7 +82,7 @@ jobs:
 
       - name: Verify existing network and data volumes
         run: |
-          docker network inspect docker-nginx_default
+          docker network inspect docker-web-cicd_default
           docker volume inspect monitoring_prometheus_data
           docker volume inspect monitoring_grafana_data
 
@@ -93,14 +96,11 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           docker compose -p docker-web-cicd -f compose.yaml pull
-          docker rm -f docker-nginx-website-1 || true
-          docker rm -f nginx-website || true
           docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate
 
       - name: Verify website deployment
         run: |
-          URL="http"" ://""127.0.0.1:8082/"
-          URL="${URL// /}"
+          URL="http://127.0.0.1:8082/"
           for i in $(seq 1 30); do
             if curl -fsS "$URL" >/dev/null; then
               echo "Website is responding successfully."
@@ -108,6 +108,7 @@ jobs:
             fi
             sleep 2
           done
+
           echo "Website did not become healthy."
           docker compose -p docker-web-cicd -f compose.yaml ps
           exit 1
