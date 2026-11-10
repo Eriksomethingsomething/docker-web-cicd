@@ -61,4 +61,4 @@ volumes:
 networks:
   monitoring:
     external: true
-    name: docker-nginx_default
+    name: docker-web-cicd_default
