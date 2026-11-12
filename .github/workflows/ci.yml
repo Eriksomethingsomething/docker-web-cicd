@@ -111,3 +111,7 @@ jobs:
           echo "Website did not become healthy."
           docker compose -p docker-web-cicd -f compose.yaml ps
           exit 1
+
+      - name: Clean up old images
+        if: always()
+        run: docker image prune -af --filter "until=24h"
