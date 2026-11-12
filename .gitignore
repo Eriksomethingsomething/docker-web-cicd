@@ -3,3 +3,5 @@
 /monitoring/.env
 *.backup
 *.before-fix
+*.backup
+*.before-fix
