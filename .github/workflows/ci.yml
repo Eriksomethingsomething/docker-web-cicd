@@ -1,4 +1,3 @@
-
 name: CI/CD Pipeline
 
 on:
@@ -80,11 +79,11 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | \
             docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: Verify existing network and data volumes
+      - name: Ensure network and data volumes exist
         run: |
-          docker network inspect docker-web-cicd_default
-          docker volume inspect monitoring_prometheus_data
-          docker volume inspect monitoring_grafana_data
+          docker network inspect docker-web-cicd_default >/dev/null 2>&1 || docker network create docker-web-cicd_default
+          docker volume inspect monitoring_prometheus_data >/dev/null 2>&1 || docker volume create monitoring_prometheus_data
+          docker volume inspect monitoring_grafana_data >/dev/null 2>&1 || docker volume create monitoring_grafana_data
 
       - name: Deploy monitoring stack
         run: |
