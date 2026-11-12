@@ -12,9 +12,16 @@ services:
       timeout: 5s
       retries: 3
     networks:
-      - monitoring
+      monitoring:
+      prometheus:
+        aliases:
+          - website
 
 networks:
   monitoring:
+    external: true
+    name: docker-nginx_default
+
+  prometheus:
     external: true
     name: docker-web-cicd_default
