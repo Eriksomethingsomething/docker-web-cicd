@@ -59,7 +59,6 @@ docker-web-cicd/
 │   └── health-check.sh
 ├── Dockerfile
 ├── compose.yaml
-├── compose.deploy.yaml
 └── README.md
 ```
 

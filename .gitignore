@@ -1,7 +1,5 @@
-.DS_Storemonitoring/.env
-
-/monitoring/.env
-*.backup
-*.before-fix
+.env
+.DS_Store
+monitoring/.env
 *.backup
 *.before-fix

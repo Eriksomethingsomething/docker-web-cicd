@@ -163,7 +163,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "up{job=\"website\"}",
+          "expr": "probe_success{job=\"website\"}",
           "legendFormat": "{{instance}}",
           "editorMode": "code",
           "range": false,
@@ -172,11 +172,45 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       },
       "options": {
+        "colorMode": "background",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
