@@ -1,0 +1,1 @@
+Forklarer hvordan systemkomponentene fungerer sammen

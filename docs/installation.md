@@ -1,0 +1,1 @@
+ Explains how to install and configure the project.
