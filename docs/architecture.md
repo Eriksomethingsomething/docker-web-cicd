@@ -305,3 +305,4 @@ Nginx leverer nettsiden, mens Prometheus, Grafana, Node Exporter og Blackbox Exp
 Health Checker-scriptet kontrollerer at viktige deler av systemet fungerer.
 
 Sammen viser disse komponentene hvordan moderne DevOps-verktøy kan brukes til å bygge, drifte og overvåke en webapplikasjon.
+test123
