@@ -1,4 +1,3 @@
-
 services:
   website:
     image: ghcr.io/eriksomethingsomething/docker-web-cicd/nginx-website:${IMAGE_TAG:-latest}
@@ -13,15 +12,10 @@ services:
       retries: 3
     networks:
       monitoring:
-      prometheus:
         aliases:
           - website
 
 networks:
   monitoring:
-    external: true
-    name: docker-nginx_default
-
-  prometheus:
     external: true
     name: docker-web-cicd_default
