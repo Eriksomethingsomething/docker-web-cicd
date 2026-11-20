@@ -91,11 +91,6 @@ jobs:
           docker volume inspect monitoring_prometheus_data >/dev/null 2>&1 || docker volume create monitoring_prometheus_data
           docker volume inspect monitoring_grafana_data >/dev/null 2>&1 || docker volume create monitoring_grafana_data
 
-      - name: Deploy monitoring stack
-        run: |
-          docker compose -p monitoring -f monitoring/compose.yaml pull
-          docker compose -p monitoring -f monitoring/compose.yaml up -d --force-recreate
-
       - name: Deploy website with automatic rollback
         env:
           IMAGE_TAG: ${{ github.sha }}
@@ -113,13 +108,11 @@ jobs:
           echo "Previous image: ${PREVIOUS_IMAGE:-none}"
           echo "New image tag: $IMAGE_TAG"
 
-          # Pull the new image before changing the running container
           if ! docker compose -p docker-web-cicd -f compose.yaml pull; then
             echo "Could not download the new image. Existing website remains unchanged."
             exit 1
           fi
 
-          # Start the new version
           DEPLOY_FAILED=0
 
           if ! docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate; then
@@ -127,7 +120,6 @@ jobs:
             DEPLOY_FAILED=1
           fi
 
-          # Test the new version
           if [ "$DEPLOY_FAILED" -eq 0 ]; then
             for i in $(seq 1 30); do
               if curl -fsS "$URL" >/dev/null; then
@@ -141,7 +133,6 @@ jobs:
             DEPLOY_FAILED=1
           fi
 
-          # Restore the previous version
           if [ "$DEPLOY_FAILED" -eq 1 ]; then
             if [ -n "$PREVIOUS_TAG" ]; then
               echo "Rolling back to previous version: $PREVIOUS_TAG"
