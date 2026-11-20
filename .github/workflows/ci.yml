@@ -1,3 +1,4 @@
+
 name: CI/CD Pipeline
 
 on:
@@ -95,28 +96,70 @@ jobs:
           docker compose -p monitoring -f monitoring/compose.yaml pull
           docker compose -p monitoring -f monitoring/compose.yaml up -d --force-recreate
 
-      - name: Deploy website
+      - name: Deploy website with automatic rollback
         env:
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker compose -p docker-web-cicd -f compose.yaml pull
-          docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate
+          set -uo pipefail
 
-      - name: Verify website deployment
-        run: |
           URL="http://127.0.0.1:8082/"
-          for i in $(seq 1 30); do
-            if curl -fsS "$URL" >/dev/null; then
-              echo "Website is responding successfully."
-              exit 0
+          PREVIOUS_IMAGE=$(docker inspect --format '{{.Config.Image}}' nginx-website 2>/dev/null || true)
+          PREVIOUS_TAG=""
+
+          if [[ -n "$PREVIOUS_IMAGE" && "$PREVIOUS_IMAGE" == *:* ]]; then
+            PREVIOUS_TAG="${PREVIOUS_IMAGE##*:}"
+          fi
+
+          echo "Previous image: ${PREVIOUS_IMAGE:-none}"
+          echo "New image tag: $IMAGE_TAG"
+
+          # Pull the new image before changing the running container
+          if ! docker compose -p docker-web-cicd -f compose.yaml pull; then
+            echo "Could not download the new image. Existing website remains unchanged."
+            exit 1
+          fi
+
+          # Start the new version
+          DEPLOY_FAILED=0
+
+          if ! docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate; then
+            echo "Deployment command failed."
+            DEPLOY_FAILED=1
+          fi
+
+          # Test the new version
+          if [ "$DEPLOY_FAILED" -eq 0 ]; then
+            for i in $(seq 1 30); do
+              if curl -fsS "$URL" >/dev/null; then
+                echo "New website version is working."
+                exit 0
+              fi
+              sleep 2
+            done
+
+            echo "New website failed its health check."
+            DEPLOY_FAILED=1
+          fi
+
+          # Restore the previous version
+          if [ "$DEPLOY_FAILED" -eq 1 ]; then
+            if [ -n "$PREVIOUS_TAG" ]; then
+              echo "Rolling back to previous version: $PREVIOUS_TAG"
+
+              if IMAGE_TAG="$PREVIOUS_TAG" docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate; then
+                for i in $(seq 1 30); do
+                  if curl -fsS "$URL" >/dev/null; then
+                    echo "Rollback successful. Previous version is running."
+                    exit 1
+                  fi
+                  sleep 2
+                done
+              fi
+
+              echo "WARNING: Automatic rollback did not restore a responding website."
+            else
+              echo "No previous image tag found. Automatic rollback is not possible."
             fi
-            sleep 2
-          done
 
-          echo "Website did not become healthy."
-          docker compose -p docker-web-cicd -f compose.yaml ps
-          exit 1
-
-      - name: Clean up old images
-        if: always()
-        run: docker image prune -af --filter "until=24h"
+            exit 1
+          fi
