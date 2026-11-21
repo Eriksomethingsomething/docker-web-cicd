@@ -1,6 +1,6 @@
 services:
   website:
-    image: ghcr.io/eriksomethingsomething/docker-web-cicd/nginx-website:${IMAGE_TAG:-latest}
+    image: ${IMAGE_NAME:-ghcr.io/erikandersen/docker-web-cicd/nginx-website}:${IMAGE_TAG:-latest}
     container_name: nginx-website
     ports:
       - "8082:80"

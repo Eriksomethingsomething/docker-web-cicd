@@ -21,9 +21,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Validate Docker Compose files
+        env:
+          GRAFANA_PASSWORD: ci-validation-token
         run: |
           docker compose -f compose.yaml config -q
           docker compose -p monitoring -f monitoring/compose.yaml config -q
@@ -78,7 +80,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Login to GitHub Container Registry
         run: |
@@ -97,6 +99,7 @@ jobs:
         run: |
           set -uo pipefail
 
+          export IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}/nginx-website"
           URL="http://127.0.0.1:8082/"
           PREVIOUS_IMAGE=$(docker inspect --format '{{.Config.Image}}' nginx-website 2>/dev/null || true)
           PREVIOUS_TAG=""

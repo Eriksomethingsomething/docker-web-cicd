@@ -1,8 +1,8 @@
 # Dockerfile er en tekstbasert fil som inneholder instruksjoner for hvordan Docker skal bygge et image.
 
-FROM nginx:1.31.7-alpine
+FROM nginx:1.31.9-alpine
 # Velger Nginx som base image.
-# 1.31.7 er versjonen, og alpine viser at imaget er basert på Alpine Linux.
+# 1.31.9 er den oppdaterte versjonen med sikkerhetsfiks, og alpine viser at imaget er basert på Alpine Linux.
 
 COPY html/ /usr/share/nginx/html/
 # Kopierer HTML-, CSS- og JavaScript-filene inn i mappen
