@@ -1,308 +1,322 @@
-# Systemarkitektur – DevOps-prosjekt
+# System & CI/CD Architecture Guide
 
-## 1. Introduksjon
+## 1. Executive Summary
 
-Dette dokumentet beskriver arkitekturen til prosjektet mitt: Automated CI/CD Deployment and Monitoring Platform for a Dockerized Nginx Website.
+This document provides a comprehensive technical overview of the architecture for the **Automated CI/CD Deployment and Monitoring Platform for a Dockerized Nginx Website**.
 
-Målet med prosjektet er å bygge, automatisere, deploye og overvåke en nettside ved hjelp av moderne DevOps-verktøy.
-
-Systemet kombinerer utvikling, versjonskontroll, CI/CD, containerisering, deployment og overvåking.
-
-Arkitekturen består av tre hoveddeler:
-
-1. Utvikling og versjonskontroll.
-2. CI/CD og publisering av Docker-images.
-3. Deployment, drift og overvåking.
+The system automates the build, validation, delivery, container orchestration, and continuous monitoring of an Nginx-powered static web platform. The platform uses a dual-node execution topology: cloud-based GitHub Actions runners perform continuous integration, multi-architecture container builds, and container registry publishing, while a local self-hosted Ubuntu Linux environment runs continuous deployment, container orchestration via Docker Compose, automated rollback mechanisms, and a full Prometheus/Grafana observability stack.
 
 ---
 
-## 2. VMware og Ubuntu
+## 2. High-Level System Architecture
 
-### VMware
+```mermaid
+flowchart TD
+    subgraph DeveloperWorkspace["Developer Workspace"]
+        DEV["Developer (VS Code / Git)"]
+    end
 
-VMware brukes til å opprette og kjøre en virtuell maskin.
+    subgraph GitHubPlatform["GitHub Platform (Cloud)"]
+        REPO["GitHub Repository (docker-web-cicd)"]
+        GH_RUNNER["GitHub-Hosted Runner (ubuntu-latest)"]
+        GHCR["GitHub Container Registry (ghcr.io)"]
+    end
 
-Den virtuelle maskinen fungerer som et eget servermiljø der jeg kan installere og konfigurere Ubuntu og kjøre prosjektets tjenester.
+    subgraph HostEnvironment["Deployment Host (Ubuntu VM / VMware)"]
+        SH_RUNNER["Self-Hosted GitHub Actions Runner ([self-hosted, deploy])"]
+        DOCKER["Docker Engine & Docker Compose"]
+        HEALTH_CHECK["Automated Health Checker (scripts/health-check.sh)"]
 
-### Ubuntu
+        subgraph DockerNetwork["External Bridge Network: docker-web-cicd_default"]
+            WEB["Nginx Website Container (Port 8082 -> 80)"]
+            PROM["Prometheus Container (Port 9090)"]
+            GRAF["Grafana Container (Port 3000)"]
+            NODE["Node Exporter Container (127.0.0.1:9100)"]
+            BLACKBOX["Blackbox Exporter Container (Port 9115)"]
+        end
 
-Ubuntu Linux er operativsystemet som brukes på den virtuelle maskinen.
+        subgraph StorageVolumes["Named Persistent Volumes"]
+            V_PROM["monitoring_prometheus_data"]
+            V_GRAF["monitoring_grafana_data"]
+        end
+    end
 
-Ubuntu fungerer som servermiljøet for prosjektet.
+    DEV -->|git push main| REPO
+    REPO -->|Trigger CI| GH_RUNNER
+    GH_RUNNER -->|Lint & Test Configs| GH_RUNNER
+    GH_RUNNER -->|Multi-Arch Buildx| GHCR
+    REPO -->|Trigger CD| SH_RUNNER
+    SH_RUNNER -->|Pull New Image| GHCR
+    SH_RUNNER -->|Deploy & Rollback Guard| DOCKER
+    DOCKER -->|Orchestrate| WEB
+    DOCKER -->|Orchestrate| PROM
+    DOCKER -->|Orchestrate| GRAF
+    DOCKER -->|Orchestrate| NODE
+    DOCKER -->|Orchestrate| BLACKBOX
 
-Jeg bruker Ubuntu til å:
-
-- Kjøre Docker og Docker Compose.
-- Administrere containere og tjenester.
-- Kjøre Health Checker-scriptet.
-- Undersøke logger og feilmeldinger.
-- Utføre vedlikehold og feilsøking.
-
----
-
-## 3. Visual Studio Code (VS Code)
-
-Visual Studio Code brukes som utviklingsverktøy og kodeeditor.
-
-Jeg bruker VS Code til å skrive, redigere og organisere prosjektfilene.
-
-Dette inkluderer:
-
-- HTML, CSS og JavaScript.
-- Dockerfile.
-- Docker Compose-konfigurasjoner.
-- Nginx-konfigurasjoner.
-- Prometheus-konfigurasjoner.
-- Bash-script.
-- GitHub Actions-workflows.
-
-VS Code gjør det enklere å administrere kildekoden og konfigurasjonene før endringene lagres med Git og pushes til GitHub.
-
----
-
-## 4. Git og GitHub
-
-### Git
-
-Git brukes til versjonskontroll.
-
-Det registrerer endringer i prosjektfilene og gjør det mulig å se tidligere versjoner og følge utviklingen av prosjektet.
-
-### GitHub
-
-GitHub brukes til å lagre prosjektet i et eksternt repository.
-
-Når jeg gjør endringer i VS Code, kan jeg bruke Git til å registrere endringene og pushe dem til GitHub.
-
-Dette gjør kildekoden tilgjengelig for GitHub Actions.
-
----
-
-## 5. GitHub Actions og CI/CD
-
-GitHub Actions brukes til å automatisere deler av bygge- og leveringsprosessen.
-
-Når jeg pusher endringer til main-branchen, kan en workflow starte automatisk.
-
-Workflowen utfører blant annet følgende oppgaver:
-
-1. Oppdager nye endringer i GitHub.
-2. Validerer Nginx-konfigurasjonen.
-3. Bygger et Docker-image.
-4. Publiserer Docker-imaget til GitHub Container Registry (GHCR).
-5. Bruker image-tags som latest og commit SHA.
-
-### Self-hosted runner
-
-Prosjektet bruker også en self-hosted runner på Ubuntu-maskinen.
-
-En self-hosted runner er en maskin jeg selv administrerer, og som kan utføre GitHub Actions-jobber.
-
-I prosjektet brukes runneren til deploy-jobben.
-
-Runneren gjør det mulig for GitHub Actions å utføre bestemte arbeidsoppgaver direkte på Ubuntu-maskinen.
+    PROM -->|Persist Metrics| V_PROM
+    GRAF -->|Persist State| V_GRAF
+    PROM -->|Scrape Metrics| NODE
+    PROM -->|Scrape Metrics| PROM
+    PROM -->|Trigger Synthetic Probe| BLACKBOX
+    BLACKBOX -->|HTTP GET probe| WEB
+    GRAF -->|PromQL Data Source| PROM
+    HEALTH_CHECK -.->|Query Health| WEB
+    HEALTH_CHECK -.->|Query Health & Targets| PROM
+    HEALTH_CHECK -.->|Query Health| GRAF
+    HEALTH_CHECK -.->|Query System Metrics| NODE
+```
 
 ---
 
-## 6. GitHub Container Registry (GHCR)
+## 3. Infrastructure & Host Environment
 
-GitHub Container Registry brukes til å lagre Docker-images.
+### 3.1 Host Virtualization (VMware Workstation)
+The server environment runs within an Ubuntu Linux 64-bit virtual machine hosted on VMware Workstation. VMware provides hardware virtualization, resource allocation (CPU, memory, disk), and network bridging.
 
-Når GitHub Actions har bygget et Docker-image, publiseres det til GHCR.
+### 3.2 Operating System (Ubuntu Linux)
+The host OS serves as the production target environment. It is responsible for:
+- Running the Docker daemon (`dockerd`) and Docker Compose CLI plugin.
+- Hosting the self-hosted GitHub Actions runner service (`runsvc.sh`).
+- Managing local storage volumes and host-level networking interfaces.
+- Executing administrative and diagnostic tasks (including `./scripts/health-check.sh`).
 
-Imaget merkes med forskjellige tags, blant annet:
-
-- latest
-- Commit SHA
-
-Dette gjør det mulig å identifisere forskjellige versjoner av applikasjonen.
-
-GHCR fungerer som et lager for ferdigbygde Docker-images som kan brukes ved deployment.
-
----
-
-## 7. Docker og Docker Compose
-
-### Docker
-
-Docker brukes til å kjøre applikasjoner i containere.
-
-En container inneholder applikasjonen og de nødvendige komponentene for å kjøre den.
-
-I prosjektet brukes Docker blant annet til å kjøre Nginx og overvåkingsverktøyene.
-
-### Docker Compose
-
-Docker Compose brukes til å administrere flere containere gjennom YAML-konfigurasjonsfiler.
-
-Det gjør det enklere å starte, stoppe og administrere tjenestene som hører til prosjektet.
+### 3.3 Host Network Interface & IP Addressing
+The host communicates using VMware's virtual network adapter. In typical environments, this interface receives a dynamic IP address via DHCP (e.g., `192.168.136.130`).
+- **External routing**: Traffic routed to ports `8082`, `9090`, and `3000` on the Ubuntu host is forwarded directly into Docker containers.
+- **Dynamic IP considerations**: If the VM is restarted and assigned a new IP address, container-to-container communication is completely unaffected because containers use Docker's internal DNS. Only client-facing URLs in documentation or bookmarks require updating.
 
 ---
 
-## 8. Nginx og nettsiden
+## 4. Containerization & Web Application Architecture
 
-Nginx fungerer som webserver i prosjektet.
+### 4.1 Base Image and Container Layering
+The website is packaged into a lightweight, hardened container image defined in [Dockerfile](file:///Users/erikandersen/docker-web-cicd/Dockerfile):
+- **Base image**: `nginx:1.31.9-alpine` — an Alpine Linux base chosen for its minimal attack surface and small image footprint (<50MB).
+- **Static assets**: HTML, CSS, JavaScript, and custom error pages are copied into `/usr/share/nginx/html/`.
+- **Server configuration**: Custom server configuration is injected into `/etc/nginx/conf.d/default.conf`.
+- **Exposed port**: Port `80` inside the container.
 
-Den leverer nettsidens HTML-, CSS- og JavaScript-filer til brukeren.
+### 4.2 Nginx Configuration (`nginx/default.conf`)
+The Nginx server configuration is tuned for static content delivery and reliable error handling:
+```nginx
+server {
+    listen 80;
+    server_name localhost;
+    root /usr/share/nginx/html;
+    index index.html;
 
-Nginx kjører i en Docker-container.
+    error_page 404 /404.html;
 
-### Portmapping
+    location = /404.html {
+        internal;
+    }
+}
+```
+- Direct routing to `/usr/share/nginx/html`.
+- Internal redirection for missing assets to a custom `404.html` page without leaking server information.
 
-Docker kobler port 8082 på Ubuntu-maskinen til port 80 inne i Nginx-containeren.
-
-Dette betyr at brukere kan åpne nettsiden gjennom Ubuntu-maskinens IP-adresse og port 8082.
-
-Eksempel:
-
-http://192.168.136.130:8082
-
----
-
-## 9. Overvåking med Prometheus og Grafana
-
-Prosjektet bruker Prometheus og Grafana til å overvåke systemet og nettsidens tilgjengelighet.
-
-### Prometheus
-
-Prometheus samler inn og lagrer måledata fra forskjellige overvåkingskomponenter.
-
-### Grafana
-
-Grafana bruker Prometheus som datakilde og viser måledataene i dashboards.
-
-Dette gjør det enklere å forstå systemets tilstand og følge med på ressursbruk.
-
-### Node Exporter
-
-Node Exporter samler inn systemmålinger fra Ubuntu.
-
-Dette inkluderer blant annet:
-
-- CPU-bruk.
-- Minnebruk.
-- Diskbruk.
-
-### Blackbox Exporter
-
-Blackbox Exporter kontrollerer om nettsiden er tilgjengelig.
-
-Den sender forespørsler til nettsiden og undersøker om den svarer som forventet.
-
-### Hvordan overvåkingen fungerer sammen
-
-1. Node Exporter eksponerer systemmålinger fra Ubuntu.
-2. Blackbox Exporter utfører tilgjengelighetstester av nettsiden.
-3. Prometheus henter og lagrer måledataene.
-4. Grafana henter data fra Prometheus og viser dem i dashboards.
+### 4.3 Container Health Check
+The website service in [compose.yaml](file:///Users/erikandersen/docker-web-cicd/compose.yaml) defines an active Docker health check:
+- **Test command**: `wget -q --spider 127.0.0.1/`
+- **Interval**: 30 seconds
+- **Timeout**: 5 seconds
+- **Retries**: 3 consecutive failures before marking container unhealthy
 
 ---
 
-## 10. Automated Health Checker
+## 5. Docker Compose Topology & Networking
 
-Prosjektet inneholder et eget Bash-script som heter `health-check.sh`.
+The system uses a modular dual-compose architecture connected by a shared external bridge network:
 
-Scriptet kjører direkte på Ubuntu-maskinen og kontrollerer om viktige tjenester fungerer.
+```
++------------------------------------------------------------------------------------+
+| External Bridge Network: docker-web-cicd_default                                   |
+|                                                                                    |
+|  +--------------------+         +--------------------+     +--------------------+  |
+|  |   nginx-website    | <------ |  blackbox-exporter | <-- |     prometheus     |  |
+|  |  (alias: website)  |         +--------------------+     +--------------------+  |
+|  |  Host: 8082 -> 80  |                                              |             |
+|  +--------------------+                                              v             |
+|            ^                                               +--------------------+  |
+|            |                                               |      grafana       |  |
+|  +--------------------+                                    |     Host: 3000     |  |
+|  |   node-exporter    | ---------------------------------> +--------------------+  |
+|  | 127.0.0.1:9100     |                                                            |
+|  +--------------------+                                                            |
++------------------------------------------------------------------------------------+
+```
 
-Health Checker utfører 13 kontroller innenfor flere områder:
+### 5.1 Service Composition Matrix
 
-- Docker-containerstatus.
-- Nettsidens tilgjengelighet.
-- Prometheus.
-- Grafana.
-- Prometheus-targets.
-- Blackbox Exporter.
-- Node Exporter-måledata.
+| Service | Compose Project | Container Name | Host Port | Internal Port | Network Aliases |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Website** | `docker-web-cicd` | `nginx-website` | `8082` | `80` | `website` |
+| **Prometheus** | `monitoring` | `prometheus` | `9090` | `9090` | `prometheus` |
+| **Grafana** | `monitoring` | `grafana` | `3000` | `3000` | `grafana` |
+| **Node Exporter** | `monitoring` | `node-exporter` | `127.0.0.1:9100` | `9100` | `node-exporter` |
+| **Blackbox Exporter**| `monitoring`| `blackbox-exporter`| None | `9115` | `blackbox-exporter` |
 
-Resultatene vises som:
+### 5.2 Network Isolation & DNS Resolution
+1. **Network creation**: The external bridge network `docker-web-cicd_default` is created prior to container startup (`docker network create docker-web-cicd_default`).
+2. **Service Discovery**: Docker's embedded DNS server (`127.0.0.11`) resolves service names and aliases:
+   - Prometheus resolves `node-exporter:9100` and `blackbox-exporter:9115`.
+   - Blackbox Exporter resolves `http://website:80`.
+   - Grafana resolves `http://prometheus:9090`.
+3. **Host Port Security**:
+   - `node-exporter` is explicitly bound to `127.0.0.1:9100` to prevent exposure on the local network while allowing host-level and internal container access.
+   - `blackbox-exporter` exposes no external host ports; it communicates strictly across the internal container bridge.
 
-- PASS – Kontrollen var vellykket.
-- FAIL – Kontrollen oppdaget et problem.
-
-Dette gjør det enklere å oppdage feil og kontrollere at systemet fungerer som forventet.
-
----
-
-## 11. Nettverk og kommunikasjon
-
-Tjenestene i prosjektet bruker forskjellige porter.
-
-| Tjeneste | Port |
-|---|---:|
-| Nginx på Ubuntu | 8082 |
-| Nginx inne i containeren | 80 |
-| Prometheus | 9090 |
-| Grafana | 3000 |
-
-Docker-nettverk gjør det mulig for containere å kommunisere med hverandre.
-
-Prometheus kommuniserer med de konfigurerte overvåkingskomponentene for å hente måledata.
-
-Grafana bruker Prometheus som datakilde.
-
-Ubuntu-maskinen bruker VMware-nettverk for å kommunisere med andre enheter på nettverket.
-
----
-
-## 12. Hvordan alle komponentene fungerer sammen
-
-Den overordnede arbeidsflyten i prosjektet er:
-
-1. Jeg skriver og redigerer prosjektfilene i VS Code.
-2. Git brukes til å registrere endringene.
-3. Jeg pusher endringene til GitHub.
-4. GitHub Actions starter CI/CD-workflowen.
-5. Workflowen validerer konfigurasjonen og bygger et Docker-image.
-6. Docker-imaget publiseres til GHCR.
-7. Ubuntu-maskinen kjører prosjektets tjenester ved hjelp av Docker Compose.
-8. Nginx leverer nettsiden til brukerne.
-9. Node Exporter og Blackbox Exporter eksponerer måledata og utfører tilgjengelighetstester.
-10. Prometheus samler inn måledataene.
-11. Grafana viser informasjonen i dashboards.
-12. Health Checker kontrollerer at viktige tjenester fungerer.
-
-**Viktig:** Den nøyaktige mekanismen som henter et nytt Docker-image fra GHCR og oppdaterer den kjørende nettsiden på Ubuntu, må dokumenteres etter at deployment-prosessen er kontrollert.
+### 5.3 Storage Volume Architecture
+Persistent state is decoupled from container life cycles using named Docker volumes:
+- **`monitoring_prometheus_data`**: Stores the Prometheus time-series database (TSDB) metrics at `/prometheus`.
+- **`monitoring_grafana_data`**: Stores Grafana users, preferences, and session data at `/var/lib/grafana`.
+- **Grafana Provisioning Mounts**: Read-only volume mounts (`:ro`) automatically load data source configs and dashboards from the repository into `/etc/grafana/provisioning` and `/var/lib/grafana/dashboards`.
 
 ---
 
-## 13. Arkitekturens mål
+## 6. CI/CD Pipeline Architecture (`.github/workflows/ci.yml`)
 
-Arkitekturen er laget for å oppnå følgende:
+The CI/CD pipeline automates verification, artifact creation, deployment, and health verification across two dedicated jobs:
 
-- Automatisere bygging og publisering av Docker-images.
-- Bruke versjonskontroll for å holde oversikt over endringer.
-- Kjøre nettsiden i en Docker-container.
-- Gjøre deployment mer strukturert og gjentakbart.
-- Overvåke systemressurser og nettsidens tilgjengelighet.
-- Oppdage feil gjennom automatiserte helsekontroller.
-- Gjøre feilsøking og vedlikehold enklere.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Developer
+    participant Git as GitHub (Repo)
+    participant Cloud as GitHub Actions (ubuntu-latest)
+    participant GHCR as GitHub Container Registry (ghcr.io)
+    participant Runner as Self-Hosted Runner (Ubuntu VM)
+    participant Docker as Docker Compose (Host)
+
+    Dev->>Git: git push origin main
+    Git->>Cloud: Trigger CI Job (build)
+    
+    rect rgb(240, 248, 255)
+        Note over Cloud: Pre-Deployment Validation Gates
+        Cloud->>Cloud: docker compose config -q (validate compose.yaml & monitoring)
+        Cloud->>Cloud: nginx -t (validate nginx/default.conf)
+        Cloud->>Cloud: promtool check config (validate prometheus.yml)
+        Cloud->>Cloud: docker build test (verify local buildability)
+    end
+
+    rect rgb(245, 255, 250)
+        Note over Cloud: Multi-Arch Build & Publish
+        Cloud->>GHCR: Login (GITHUB_TOKEN)
+        Cloud->>Cloud: Setup QEMU & Buildx
+        Cloud->>GHCR: Build & Push linux/amd64,linux/arm64
+        Note over GHCR: Tags: latest, $GITHUB_SHA
+    end
+
+    Git->>Runner: Trigger CD Job (deploy [self-hosted, deploy])
+    
+    rect rgb(255, 250, 240)
+        Note over Runner,Docker: Blue/Green-Style In-Place Upgrade
+        Runner->>Runner: Record PREVIOUS_IMAGE & PREVIOUS_TAG
+        Runner->>Docker: Ensure network & named volumes exist
+        Runner->>GHCR: Pull new image ($IMAGE_NAME:$GITHUB_SHA)
+        Runner->>Docker: docker compose up -d --force-recreate
+    end
+
+    rect rgb(240, 255, 240)
+        Note over Runner: Post-Deployment Health Check Loop
+        loop Up to 30 attempts (every 2s)
+            Runner->>Docker: curl -fsS http://127.0.0.1:8082/
+        end
+    end
+
+    alt Health Check Passes
+        Runner-->>Git: Deployment Succeeded (exit 0)
+    else Health Check Fails
+        rect rgb(255, 240, 245)
+            Note over Runner,Docker: Automated Rollback Mechanism
+            Runner->>Docker: IMAGE_TAG=$PREVIOUS_TAG docker compose up -d --force-recreate
+            loop Up to 30 attempts (every 2s)
+                Runner->>Docker: curl -fsS http://127.0.0.1:8082/
+            end
+            Runner-->>Git: Deployment Failed & Rolled Back (exit 1)
+        end
+    end
+```
+
+### 6.1 Validation Gates (Shift-Left Testing)
+Before building production images, four validation checks must pass:
+1. **Docker Compose schema validation**: `docker compose config -q` checks syntax, variable bindings, and network references for both `compose.yaml` and `monitoring/compose.yaml`.
+2. **Nginx syntax check**: Spawns an ephemeral `nginx:alpine` container with `nginx -t` to test `nginx/default.conf`.
+3. **Prometheus configuration validation**: Invokes `promtool check config` inside `prom/prometheus:latest` to validate `monitoring/prometheus.yml`.
+4. **Local build validation**: Runs `docker build -t nginx-website:test .` to verify that Dockerfile directives and local dependencies compile.
+
+### 6.2 Multi-Architecture Image Publishing
+Using Docker Buildx and QEMU emulation, images are compiled for both `linux/amd64` (standard x86 servers) and `linux/arm64` (ARM architectures like Apple Silicon or AWS Graviton), ensuring platform independence. Every image is tagged with:
+- `ghcr.io/<owner>/<repo>/nginx-website:latest`
+- `ghcr.io/<owner>/<repo>/nginx-website:<commit_sha>`
+
+### 6.3 Self-Hosted Deployment Execution
+The deployment phase targets a dedicated self-hosted runner labeled `[self-hosted, deploy]`. The runner operates directly on the Ubuntu server, enabling deployment behind firewalls and NAT without opening inbound SSH ports from the internet.
+
+### 6.4 Automated Rollback Mechanism
+To ensure high availability, the deployment script implements an automated safety net:
+1. Inspects the currently running `nginx-website` container to capture its image tag (`PREVIOUS_TAG`).
+2. Pulls and starts the new image with `--force-recreate`.
+3. Runs a polling loop (30 iterations, 2-second sleep) testing `http://127.0.0.1:8082/`.
+4. If the new container fails to respond with HTTP 200 within 60 seconds:
+   - Rollback is initiated immediately.
+   - `IMAGE_TAG="$PREVIOUS_TAG"` is re-applied and recreated.
+   - The health of the rolled-back version is verified.
+   - The workflow exits with code `1`, notifying the engineering team of deployment failure while leaving the service operational.
 
 ---
 
-## 14. Fremtidige forbedringer
+## 7. Monitoring & Observability Architecture
 
-Mulige forbedringer av arkitekturen:
+The observability stack monitors server resources, container states, and real-time website availability.
 
-- Fullstendig automatisert deployment fra GHCR til Ubuntu.
-- Automatisk rollback til en tidligere fungerende versjon.
-- Bedre håndtering av secrets og tilgangskontroll.
-- Automatisk oppsett av Grafana-dashboards.
-- Mer avansert varsling ved feil.
-- Stabil IP-adresse eller hostname for Ubuntu-serveren.
+### 7.1 Prometheus Metrics Pipeline
+Prometheus pulls metrics at a configured `15s` scrape interval across three distinct jobs:
+1. **`job_name: prometheus`**: Internal scraper querying `prometheus:9090/metrics`.
+2. **`job_name: node`**: Queries `node-exporter:9100/metrics` to collect host CPU, memory, and filesystem metrics.
+3. **`job_name: website`**: Routes probe requests through Blackbox Exporter:
+   - Module: `http_2xx`
+   - Target: `http://website:80`
+   - Relabeling configuration rewrites `__address__` to `blackbox-exporter:9115` and preserves the probe URL as the `instance` label.
+
+### 7.2 Grafana Provisioning Pipeline
+Grafana automates dashboard and data source setup on boot:
+- **Data Source Provisioning** (`monitoring/grafana/provisioning/datasources/prometheus.yml`): Registers Prometheus (`http://prometheus:9090`) with UID `prometheus` as the default proxy data source.
+- **Dashboard Provider** (`monitoring/grafana/provisioning/dashboards/dashboard.yml`): Loads all JSON dashboard files placed in `/var/lib/grafana/dashboards`.
+- **Pre-configured Dashboard** (`monitoring/grafana/dashboards/project-dashboard.json`): Automatically visualizes target statuses, synthetic probe availability, CPU/Memory utilization, and disk trends.
 
 ---
 
-## 15. Oppsummering
+## 8. Automated Health Checker (`scripts/health-check.sh`)
 
-Prosjektet kombinerer utvikling, versjonskontroll, automatisering, containerisering, deployment og overvåking.
+The Health Checker script provides automated post-deployment and operational verification directly on the Ubuntu host. It runs 13 automated checks:
 
-VS Code brukes til utvikling, Git og GitHub håndterer versjonskontroll og lagring, mens GitHub Actions automatiserer byggeprosessen.
+| Index | Check Category | Inspection Method | Success Condition |
+| :---: | :--- | :--- | :--- |
+| **1-5** | Container Lifecycle | `docker inspect -f '{{.State.Status}}'` | All 5 containers (`nginx-website`, `prometheus`, `grafana`, `node-exporter`, `blackbox-exporter`) report `running` |
+| **6** | Web Service | `curl -fsS http://localhost:8082` | HTTP status 200 returned |
+| **7** | Prometheus Health | `curl -fsS http://localhost:9090/-/healthy` | Responds HTTP 200 |
+| **8** | Grafana Health | `curl -fsS http://localhost:3000/api/health` | Responds HTTP 200 |
+| **9** | Prometheus Targets | `GET /api/v1/targets` + Python parser | Jobs `prometheus`, `node`, `website` all report `health: "up"` |
+| **10**| Synthetic Probe | PromQL: `probe_success{job="website"}` | Query result equals `1` |
+| **11**| Node CPU Metrics | `curl http://localhost:9100/metrics` | `node_cpu_seconds_total` metric present |
+| **12**| Node Memory Metrics| `curl http://localhost:9100/metrics` | `node_memory_MemTotal_bytes` metric present |
+| **13**| Node Disk Metrics | `curl http://localhost:9100/metrics` | Root filesystem (`mountpoint="/"`) metrics present |
 
-GHCR lagrer Docker-images, og Ubuntu med Docker Compose brukes til å kjøre tjenestene.
+---
 
-Nginx leverer nettsiden, mens Prometheus, Grafana, Node Exporter og Blackbox Exporter brukes til overvåking.
+## 9. Architectural Summary
 
-Health Checker-scriptet kontrollerer at viktige deler av systemet fungerer.
-
-Sammen viser disse komponentene hvordan moderne DevOps-verktøy kan brukes til å bygge, drifte og overvåke en webapplikasjon.
-test123
+| Dimension | Implementation Details |
+| :--- | :--- |
+| **Hosting Model** | VMware Workstation running Ubuntu Linux |
+| **Container Engine** | Docker Engine 24+ & Docker Compose v2 |
+| **Reverse Proxy / Server** | Nginx 1.31.9 Alpine (`ports: 8082:80`) |
+| **CI Engine** | GitHub-hosted `ubuntu-latest` with QEMU / Buildx multi-arch compilation |
+| **CD Engine** | Self-hosted GitHub Actions runner labeled `[self-hosted, deploy]` |
+| **Container Registry** | GitHub Container Registry (`ghcr.io`) |
+| **Deployment Strategy** | In-place force-recreate with automated tag rollback |
+| **Monitoring Stack** | Prometheus, Grafana (provisioned), Node Exporter, Blackbox Exporter |
+| **Network Architecture** | User-defined bridge network `docker-web-cicd_default` with internal DNS |
+| **Verification Strategy** | Shift-left CI linting gates + 13-point bash automated health check |

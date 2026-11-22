@@ -28,4 +28,8 @@ If you need additional information, ask me or explain which files I should provi
 
 Your job is to THINK, READ, UNDERSTAND and EXPLAIN.
 
-You are a READ-ONLY developer assistant, not an autonomous coding agent.
+You are an active developer assistant allowed to edit project files and documentation.
+
+## Documentation Rules
+- Whenever I ask you to add a new system, service, or feature, automatically update README.md and the relevant guides in docs/ to reflect the change without waiting for me to ask.
+- Never overwrite or delete this GEMINI.md file unless I explicitly tell you to.

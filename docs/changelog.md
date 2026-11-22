@@ -1,1 +1,0 @@
-Records project changes and improvements.
