@@ -1,4 +1,3 @@
-
 name: CI/CD Pipeline
 
 on:
@@ -73,87 +72,24 @@ jobs:
   deploy:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, deploy]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Login to GitHub Container Registry
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | \
-            docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-      - name: Ensure network and data volumes exist
-        run: |
-          docker network inspect docker-web-cicd_default >/dev/null 2>&1 || docker network create docker-web-cicd_default
-          docker volume inspect monitoring_prometheus_data >/dev/null 2>&1 || docker volume create monitoring_prometheus_data
-          docker volume inspect monitoring_grafana_data >/dev/null 2>&1 || docker volume create monitoring_grafana_data
-
-      - name: Deploy website with automatic rollback
+      - name: Set up SSH
         env:
-          IMAGE_TAG: ${{ github.sha }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOST: ${{ secrets.DEPLOY_KNOWN_HOST }}
         run: |
-          set -uo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOST" > ~/.ssh/known_hosts
 
-          export IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}/nginx-website"
-          URL="http://127.0.0.1:8082/"
-          PREVIOUS_IMAGE=$(docker inspect --format '{{.Config.Image}}' nginx-website 2>/dev/null || true)
-          PREVIOUS_TAG=""
-
-          if [[ -n "$PREVIOUS_IMAGE" && "$PREVIOUS_IMAGE" == *:* ]]; then
-            PREVIOUS_TAG="${PREVIOUS_IMAGE##*:}"
-          fi
-
-          echo "Previous image: ${PREVIOUS_IMAGE:-none}"
-          echo "New image tag: $IMAGE_TAG"
-
-          if ! docker compose -p docker-web-cicd -f compose.yaml pull; then
-            echo "Could not download the new image. Existing website remains unchanged."
-            exit 1
-          fi
-
-          DEPLOY_FAILED=0
-
-          if ! docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate; then
-            echo "Deployment command failed."
-            DEPLOY_FAILED=1
-          fi
-
-          if [ "$DEPLOY_FAILED" -eq 0 ]; then
-            for i in $(seq 1 30); do
-              if curl -fsS "$URL" >/dev/null; then
-                echo "New website version is working."
-                exit 0
-              fi
-              sleep 2
-            done
-
-            echo "New website failed its health check."
-            DEPLOY_FAILED=1
-          fi
-
-          if [ "$DEPLOY_FAILED" -eq 1 ]; then
-            if [ -n "$PREVIOUS_TAG" ]; then
-              echo "Rolling back to previous version: $PREVIOUS_TAG"
-
-              if IMAGE_TAG="$PREVIOUS_TAG" docker compose -p docker-web-cicd -f compose.yaml up -d --force-recreate; then
-                for i in $(seq 1 30); do
-                  if curl -fsS "$URL" >/dev/null; then
-                    echo "Rollback successful. Previous version is running."
-                    exit 1
-                  fi
-                  sleep 2
-                done
-              fi
-
-              echo "WARNING: Automatic rollback did not restore a responding website."
-            else
-              echo "No previous image tag found. Automatic rollback is not possible."
-            fi
-
-            exit 1
-          fi
+      - name: Deploy to Oracle server
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST"
