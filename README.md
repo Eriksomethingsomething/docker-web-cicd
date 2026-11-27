@@ -274,3 +274,5 @@ The project documentation has been consolidated into two comprehensive, well-org
 **Author**: Erik Andersen  
 **Project**: Automated CI/CD Deployment and Monitoring Platform for a Dockerized Nginx Website  
 **Focus**: DevOps, Containerization, Continuous Integration, Automated Deployment, Site Reliability Engineering (SRE), and Infrastructure Observability.
+
+Testet push fra Oracle-serveren.
