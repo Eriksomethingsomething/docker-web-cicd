@@ -1,322 +1,207 @@
-# System & CI/CD Architecture Guide
+# Arkitektur
 
-## 1. Executive Summary
+Dette dokumentet beskriver hvordan prosjektet er bygget opp i dag. Se [README.md](../README.md) for en kortere oversikt.
 
-This document provides a comprehensive technical overview of the architecture for the **Automated CI/CD Deployment and Monitoring Platform for a Dockerized Nginx Website**.
+## 1. Oversikt
 
-The system automates the build, validation, delivery, container orchestration, and continuous monitoring of an Nginx-powered static web platform. The platform uses a dual-node execution topology: cloud-based GitHub Actions runners perform continuous integration, multi-architecture container builds, and container registry publishing, while a local self-hosted Ubuntu Linux environment runs continuous deployment, container orchestration via Docker Compose, automated rollback mechanisms, and a full Prometheus/Grafana observability stack.
+En statisk nettside (demobutikken «TRAILBOUND») kjører i en Nginx-container på en Oracle Cloud-server. GitHub Actions validerer og bygger koden. Ved push til `main` kobler GitHub Actions seg til serveren over SSH og kjører `deploy.sh`. Skriptet henter koden, bygger imaget lokalt, starter nettsiden og ruller tilbake imaget hvis helsesjekken feiler.
 
----
+Prometheus, Grafana, Node Exporter og Blackbox Exporter overvåker serveren og nettsiden. Alt kjører i Docker på samme server.
 
-## 2. High-Level System Architecture
+## 2. Diagram
 
 ```mermaid
 flowchart TD
-    subgraph DeveloperWorkspace["Developer Workspace"]
-        DEV["Developer (VS Code / Git)"]
+    DEV["Utvikler"] -->|git push / pull request| REPO["GitHub-repo"]
+
+    subgraph GHA["GitHub Actions (ubuntu-latest)"]
+        BUILD["Jobb: build<br>validerer config, bygger image,<br>pusher til GHCR ved push"]
+        DEPLOY["Jobb: deploy<br>bare ved push til main"]
     end
 
-    subgraph GitHubPlatform["GitHub Platform (Cloud)"]
-        REPO["GitHub Repository (docker-web-cicd)"]
-        GH_RUNNER["GitHub-Hosted Runner (ubuntu-latest)"]
-        GHCR["GitHub Container Registry (ghcr.io)"]
-    end
+    REPO --> BUILD
+    BUILD --> DEPLOY
+    BUILD -->|push| GHCR["ghcr.io"]
 
-    subgraph HostEnvironment["Deployment Host (Ubuntu VM / VMware)"]
-        SH_RUNNER["Self-Hosted GitHub Actions Runner ([self-hosted, deploy])"]
-        DOCKER["Docker Engine & Docker Compose"]
-        HEALTH_CHECK["Automated Health Checker (scripts/health-check.sh)"]
-
-        subgraph DockerNetwork["External Bridge Network: docker-web-cicd_default"]
-            WEB["Nginx Website Container (Port 8082 -> 80)"]
-            PROM["Prometheus Container (Port 9090)"]
-            GRAF["Grafana Container (Port 3000)"]
-            NODE["Node Exporter Container (127.0.0.1:9100)"]
-            BLACKBOX["Blackbox Exporter Container (Port 9115)"]
-        end
-
-        subgraph StorageVolumes["Named Persistent Volumes"]
-            V_PROM["monitoring_prometheus_data"]
-            V_GRAF["monitoring_grafana_data"]
+    subgraph SERVER["Oracle Cloud-server (Ubuntu 24.04)"]
+        SCRIPT["deploy.sh"]
+        subgraph NET["Docker-nettverk: docker-web-cicd_default"]
+            WEB["nginx-website<br>8082 → 80"]
+            PROM["prometheus<br>9090"]
+            GRAF["grafana<br>3000"]
+            NODE["node-exporter<br>127.0.0.1:9100"]
+            BB["blackbox-exporter<br>9115 (bare internt)"]
         end
     end
 
-    DEV -->|git push main| REPO
-    REPO -->|Trigger CI| GH_RUNNER
-    GH_RUNNER -->|Lint & Test Configs| GH_RUNNER
-    GH_RUNNER -->|Multi-Arch Buildx| GHCR
-    REPO -->|Trigger CD| SH_RUNNER
-    SH_RUNNER -->|Pull New Image| GHCR
-    SH_RUNNER -->|Deploy & Rollback Guard| DOCKER
-    DOCKER -->|Orchestrate| WEB
-    DOCKER -->|Orchestrate| PROM
-    DOCKER -->|Orchestrate| GRAF
-    DOCKER -->|Orchestrate| NODE
-    DOCKER -->|Orchestrate| BLACKBOX
-
-    PROM -->|Persist Metrics| V_PROM
-    GRAF -->|Persist State| V_GRAF
-    PROM -->|Scrape Metrics| NODE
-    PROM -->|Scrape Metrics| PROM
-    PROM -->|Trigger Synthetic Probe| BLACKBOX
-    BLACKBOX -->|HTTP GET probe| WEB
-    GRAF -->|PromQL Data Source| PROM
-    HEALTH_CHECK -.->|Query Health| WEB
-    HEALTH_CHECK -.->|Query Health & Targets| PROM
-    HEALTH_CHECK -.->|Query Health| GRAF
-    HEALTH_CHECK -.->|Query System Metrics| NODE
+    DEPLOY -->|SSH, port 22| SCRIPT
+    SCRIPT -->|git pull --ff-only| REPO
+    SCRIPT -->|docker build + compose up| WEB
+    PROM --> NODE
+    PROM --> BB
+    BB -->|http://website:80| WEB
+    GRAF --> PROM
+    ADMIN["Administrator"] -->|SSH-tunnel, port 22| SERVER
 ```
 
----
+## 3. Server
 
-## 3. Infrastructure & Host Environment
-
-### 3.1 Host Virtualization (VMware Workstation)
-The server environment runs within an Ubuntu Linux 64-bit virtual machine hosted on VMware Workstation. VMware provides hardware virtualization, resource allocation (CPU, memory, disk), and network bridging.
-
-### 3.2 Operating System (Ubuntu Linux)
-The host OS serves as the production target environment. It is responsible for:
-- Running the Docker daemon (`dockerd`) and Docker Compose CLI plugin.
-- Hosting the self-hosted GitHub Actions runner service (`runsvc.sh`).
-- Managing local storage volumes and host-level networking interfaces.
-- Executing administrative and diagnostic tasks (including `./scripts/health-check.sh`).
-
-### 3.3 Host Network Interface & IP Addressing
-The host communicates using VMware's virtual network adapter. In typical environments, this interface receives a dynamic IP address via DHCP (e.g., `192.168.136.130`).
-- **External routing**: Traffic routed to ports `8082`, `9090`, and `3000` on the Ubuntu host is forwarded directly into Docker containers.
-- **Dynamic IP considerations**: If the VM is restarted and assigned a new IP address, container-to-container communication is completely unaffected because containers use Docker's internal DNS. Only client-facing URLs in documentation or bookmarks require updating.
-
----
-
-## 4. Containerization & Web Application Architecture
-
-### 4.1 Base Image and Container Layering
-The website is packaged into a lightweight, hardened container image defined in [Dockerfile](file:///Users/erikandersen/docker-web-cicd/Dockerfile):
-- **Base image**: `nginx:1.31.9-alpine` — an Alpine Linux base chosen for its minimal attack surface and small image footprint (<50MB).
-- **Static assets**: HTML, CSS, JavaScript, and custom error pages are copied into `/usr/share/nginx/html/`.
-- **Server configuration**: Custom server configuration is injected into `/etc/nginx/conf.d/default.conf`.
-- **Exposed port**: Port `80` inside the container.
-
-### 4.2 Nginx Configuration (`nginx/default.conf`)
-The Nginx server configuration is tuned for static content delivery and reliable error handling:
-```nginx
-server {
-    listen 80;
-    server_name localhost;
-    root /usr/share/nginx/html;
-    index index.html;
-
-    error_page 404 /404.html;
-
-    location = /404.html {
-        internal;
-    }
-}
-```
-- Direct routing to `/usr/share/nginx/html`.
-- Internal redirection for missing assets to a custom `404.html` page without leaking server information.
-
-### 4.3 Container Health Check
-The website service in [compose.yaml](file:///Users/erikandersen/docker-web-cicd/compose.yaml) defines an active Docker health check:
-- **Test command**: `wget -q --spider 127.0.0.1/`
-- **Interval**: 30 seconds
-- **Timeout**: 5 seconds
-- **Retries**: 3 consecutive failures before marking container unhealthy
-
----
-
-## 5. Docker Compose Topology & Networking
-
-The system uses a modular dual-compose architecture connected by a shared external bridge network:
-
-```
-+------------------------------------------------------------------------------------+
-| External Bridge Network: docker-web-cicd_default                                   |
-|                                                                                    |
-|  +--------------------+         +--------------------+     +--------------------+  |
-|  |   nginx-website    | <------ |  blackbox-exporter | <-- |     prometheus     |  |
-|  |  (alias: website)  |         +--------------------+     +--------------------+  |
-|  |  Host: 8082 -> 80  |                                              |             |
-|  +--------------------+                                              v             |
-|            ^                                               +--------------------+  |
-|            |                                               |      grafana       |  |
-|  +--------------------+                                    |     Host: 3000     |  |
-|  |   node-exporter    | ---------------------------------> +--------------------+  |
-|  | 127.0.0.1:9100     |                                                            |
-|  +--------------------+                                                            |
-+------------------------------------------------------------------------------------+
-```
-
-### 5.1 Service Composition Matrix
-
-| Service | Compose Project | Container Name | Host Port | Internal Port | Network Aliases |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Website** | `docker-web-cicd` | `nginx-website` | `8082` | `80` | `website` |
-| **Prometheus** | `monitoring` | `prometheus` | `9090` | `9090` | `prometheus` |
-| **Grafana** | `monitoring` | `grafana` | `3000` | `3000` | `grafana` |
-| **Node Exporter** | `monitoring` | `node-exporter` | `127.0.0.1:9100` | `9100` | `node-exporter` |
-| **Blackbox Exporter**| `monitoring`| `blackbox-exporter`| None | `9115` | `blackbox-exporter` |
-
-### 5.2 Network Isolation & DNS Resolution
-1. **Network creation**: The external bridge network `docker-web-cicd_default` is created prior to container startup (`docker network create docker-web-cicd_default`).
-2. **Service Discovery**: Docker's embedded DNS server (`127.0.0.11`) resolves service names and aliases:
-   - Prometheus resolves `node-exporter:9100` and `blackbox-exporter:9115`.
-   - Blackbox Exporter resolves `http://website:80`.
-   - Grafana resolves `http://prometheus:9090`.
-3. **Host Port Security**:
-   - `node-exporter` is explicitly bound to `127.0.0.1:9100` to prevent exposure on the local network while allowing host-level and internal container access.
-   - `blackbox-exporter` exposes no external host ports; it communicates strictly across the internal container bridge.
-
-### 5.3 Storage Volume Architecture
-Persistent state is decoupled from container life cycles using named Docker volumes:
-- **`monitoring_prometheus_data`**: Stores the Prometheus time-series database (TSDB) metrics at `/prometheus`.
-- **`monitoring_grafana_data`**: Stores Grafana users, preferences, and session data at `/var/lib/grafana`.
-- **Grafana Provisioning Mounts**: Read-only volume mounts (`:ro`) automatically load data source configs and dashboards from the repository into `/etc/grafana/provisioning` and `/var/lib/grafana/dashboards`.
-
----
-
-## 6. CI/CD Pipeline Architecture (`.github/workflows/ci.yml`)
-
-The CI/CD pipeline automates verification, artifact creation, deployment, and health verification across two dedicated jobs:
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Dev as Developer
-    participant Git as GitHub (Repo)
-    participant Cloud as GitHub Actions (ubuntu-latest)
-    participant GHCR as GitHub Container Registry (ghcr.io)
-    participant Runner as Self-Hosted Runner (Ubuntu VM)
-    participant Docker as Docker Compose (Host)
-
-    Dev->>Git: git push origin main
-    Git->>Cloud: Trigger CI Job (build)
-    
-    rect rgb(240, 248, 255)
-        Note over Cloud: Pre-Deployment Validation Gates
-        Cloud->>Cloud: docker compose config -q (validate compose.yaml & monitoring)
-        Cloud->>Cloud: nginx -t (validate nginx/default.conf)
-        Cloud->>Cloud: promtool check config (validate prometheus.yml)
-        Cloud->>Cloud: docker build test (verify local buildability)
-    end
-
-    rect rgb(245, 255, 250)
-        Note over Cloud: Multi-Arch Build & Publish
-        Cloud->>GHCR: Login (GITHUB_TOKEN)
-        Cloud->>Cloud: Setup QEMU & Buildx
-        Cloud->>GHCR: Build & Push linux/amd64,linux/arm64
-        Note over GHCR: Tags: latest, $GITHUB_SHA
-    end
-
-    Git->>Runner: Trigger CD Job (deploy [self-hosted, deploy])
-    
-    rect rgb(255, 250, 240)
-        Note over Runner,Docker: Blue/Green-Style In-Place Upgrade
-        Runner->>Runner: Record PREVIOUS_IMAGE & PREVIOUS_TAG
-        Runner->>Docker: Ensure network & named volumes exist
-        Runner->>GHCR: Pull new image ($IMAGE_NAME:$GITHUB_SHA)
-        Runner->>Docker: docker compose up -d --force-recreate
-    end
-
-    rect rgb(240, 255, 240)
-        Note over Runner: Post-Deployment Health Check Loop
-        loop Up to 30 attempts (every 2s)
-            Runner->>Docker: curl -fsS http://127.0.0.1:8082/
-        end
-    end
-
-    alt Health Check Passes
-        Runner-->>Git: Deployment Succeeded (exit 0)
-    else Health Check Fails
-        rect rgb(255, 240, 245)
-            Note over Runner,Docker: Automated Rollback Mechanism
-            Runner->>Docker: IMAGE_TAG=$PREVIOUS_TAG docker compose up -d --force-recreate
-            loop Up to 30 attempts (every 2s)
-                Runner->>Docker: curl -fsS http://127.0.0.1:8082/
-            end
-            Runner-->>Git: Deployment Failed & Rolled Back (exit 1)
-        end
-    end
-```
-
-### 6.1 Validation Gates (Shift-Left Testing)
-Before building production images, four validation checks must pass:
-1. **Docker Compose schema validation**: `docker compose config -q` checks syntax, variable bindings, and network references for both `compose.yaml` and `monitoring/compose.yaml`.
-2. **Nginx syntax check**: Spawns an ephemeral `nginx:alpine` container with `nginx -t` to test `nginx/default.conf`.
-3. **Prometheus configuration validation**: Invokes `promtool check config` inside `prom/prometheus:latest` to validate `monitoring/prometheus.yml`.
-4. **Local build validation**: Runs `docker build -t nginx-website:test .` to verify that Dockerfile directives and local dependencies compile.
-
-### 6.2 Multi-Architecture Image Publishing
-Using Docker Buildx and QEMU emulation, images are compiled for both `linux/amd64` (standard x86 servers) and `linux/arm64` (ARM architectures like Apple Silicon or AWS Graviton), ensuring platform independence. Every image is tagged with:
-- `ghcr.io/<owner>/<repo>/nginx-website:latest`
-- `ghcr.io/<owner>/<repo>/nginx-website:<commit_sha>`
-
-### 6.3 Self-Hosted Deployment Execution
-The deployment phase targets a dedicated self-hosted runner labeled `[self-hosted, deploy]`. The runner operates directly on the Ubuntu server, enabling deployment behind firewalls and NAT without opening inbound SSH ports from the internet.
-
-### 6.4 Automated Rollback Mechanism
-To ensure high availability, the deployment script implements an automated safety net:
-1. Inspects the currently running `nginx-website` container to capture its image tag (`PREVIOUS_TAG`).
-2. Pulls and starts the new image with `--force-recreate`.
-3. Runs a polling loop (30 iterations, 2-second sleep) testing `http://127.0.0.1:8082/`.
-4. If the new container fails to respond with HTTP 200 within 60 seconds:
-   - Rollback is initiated immediately.
-   - `IMAGE_TAG="$PREVIOUS_TAG"` is re-applied and recreated.
-   - The health of the rolled-back version is verified.
-   - The workflow exits with code `1`, notifying the engineering team of deployment failure while leaving the service operational.
-
----
-
-## 7. Monitoring & Observability Architecture
-
-The observability stack monitors server resources, container states, and real-time website availability.
-
-### 7.1 Prometheus Metrics Pipeline
-Prometheus pulls metrics at a configured `15s` scrape interval across three distinct jobs:
-1. **`job_name: prometheus`**: Internal scraper querying `prometheus:9090/metrics`.
-2. **`job_name: node`**: Queries `node-exporter:9100/metrics` to collect host CPU, memory, and filesystem metrics.
-3. **`job_name: website`**: Routes probe requests through Blackbox Exporter:
-   - Module: `http_2xx`
-   - Target: `http://website:80`
-   - Relabeling configuration rewrites `__address__` to `blackbox-exporter:9115` and preserves the probe URL as the `instance` label.
-
-### 7.2 Grafana Provisioning Pipeline
-Grafana automates dashboard and data source setup on boot:
-- **Data Source Provisioning** (`monitoring/grafana/provisioning/datasources/prometheus.yml`): Registers Prometheus (`http://prometheus:9090`) with UID `prometheus` as the default proxy data source.
-- **Dashboard Provider** (`monitoring/grafana/provisioning/dashboards/dashboard.yml`): Loads all JSON dashboard files placed in `/var/lib/grafana/dashboards`.
-- **Pre-configured Dashboard** (`monitoring/grafana/dashboards/project-dashboard.json`): Automatically visualizes target statuses, synthetic probe availability, CPU/Memory utilization, and disk trends.
-
----
-
-## 8. Automated Health Checker (`scripts/health-check.sh`)
-
-The Health Checker script provides automated post-deployment and operational verification directly on the Ubuntu host. It runs 13 automated checks:
-
-| Index | Check Category | Inspection Method | Success Condition |
-| :---: | :--- | :--- | :--- |
-| **1-5** | Container Lifecycle | `docker inspect -f '{{.State.Status}}'` | All 5 containers (`nginx-website`, `prometheus`, `grafana`, `node-exporter`, `blackbox-exporter`) report `running` |
-| **6** | Web Service | `curl -fsS http://localhost:8082` | HTTP status 200 returned |
-| **7** | Prometheus Health | `curl -fsS http://localhost:9090/-/healthy` | Responds HTTP 200 |
-| **8** | Grafana Health | `curl -fsS http://localhost:3000/api/health` | Responds HTTP 200 |
-| **9** | Prometheus Targets | `GET /api/v1/targets` + Python parser | Jobs `prometheus`, `node`, `website` all report `health: "up"` |
-| **10**| Synthetic Probe | PromQL: `probe_success{job="website"}` | Query result equals `1` |
-| **11**| Node CPU Metrics | `curl http://localhost:9100/metrics` | `node_cpu_seconds_total` metric present |
-| **12**| Node Memory Metrics| `curl http://localhost:9100/metrics` | `node_memory_MemTotal_bytes` metric present |
-| **13**| Node Disk Metrics | `curl http://localhost:9100/metrics` | Root filesystem (`mountpoint="/"`) metrics present |
-
----
-
-## 9. Architectural Summary
-
-| Dimension | Implementation Details |
+| Egenskap | Verdi |
 | :--- | :--- |
-| **Hosting Model** | VMware Workstation running Ubuntu Linux |
-| **Container Engine** | Docker Engine 24+ & Docker Compose v2 |
-| **Reverse Proxy / Server** | Nginx 1.31.9 Alpine (`ports: 8082:80`) |
-| **CI Engine** | GitHub-hosted `ubuntu-latest` with QEMU / Buildx multi-arch compilation |
-| **CD Engine** | Self-hosted GitHub Actions runner labeled `[self-hosted, deploy]` |
-| **Container Registry** | GitHub Container Registry (`ghcr.io`) |
-| **Deployment Strategy** | In-place force-recreate with automated tag rollback |
-| **Monitoring Stack** | Prometheus, Grafana (provisioned), Node Exporter, Blackbox Exporter |
-| **Network Architecture** | User-defined bridge network `docker-web-cicd_default` with internal DNS |
-| **Verification Strategy** | Shift-left CI linting gates + 13-point bash automated health check |
+| Leverandør | Oracle Cloud Always Free |
+| Region | Stockholm |
+| Operativsystem | Ubuntu 24.04 |
+| Minne | ca. 1 GB RAM |
+| Åpne porter mot internett | Bare 22 (SSH) |
+| Produksjonsmappe | `/home/ubuntu/web-projects/docker-web-cicd` |
+| Deploy-skript | `/home/ubuntu/deploy.sh` (kopi av `scripts/deploy.sh`) |
+
+Fordi bare port 22 er åpen, nås nettsiden, Grafana og Prometheus via SSH-tunnel. Se [operations.md](operations.md#2-tilgang-via-ssh-tunnel).
+
+## 4. Nettsiden og containeren
+
+### 4.1 Image (`Dockerfile`)
+- Base: `nginx:1.31.9-alpine`.
+- `html/` kopieres til `/usr/share/nginx/html/`.
+- `nginx/default.conf` kopieres til `/etc/nginx/conf.d/default.conf`.
+- Containeren lytter på port 80.
+
+### 4.2 Nginx (`nginx/default.conf`)
+- Serverer filer fra `/usr/share/nginx/html` med `index.html` som startside.
+- Sider som ikke finnes, gir `404.html`. Selve `/404.html` er merket `internal` og kan ikke åpnes direkte.
+
+### 4.3 Nettsidefiler (`html/`)
+- `index.html`: demobutikk med produktfilter og en handlekurv som bare teller (ingen ekte kasse).
+- `404.html`: egen feilside.
+- `script.js`: filter, handlekurv-teller, mobilmeny og årstall i bunnteksten.
+- `style.css`: utseende. Henter skrifttyper fra Google Fonts.
+
+### 4.4 Compose for nettsiden (`compose.yaml`)
+- Tjeneste `website`, container `nginx-website`.
+- Image: `${IMAGE_NAME}:${IMAGE_TAG}`. `deploy.sh` setter `IMAGE_NAME=nginx-website` og `IMAGE_TAG=local` (eller `previous` ved rollback).
+- Port `8082:80`.
+- `restart: unless-stopped`.
+- Docker-helsesjekk: `wget -q --spider 127.0.0.1/` hvert 30. sekund, 5 sekunders timeout, 3 forsøk.
+- Koblet til nettverket `docker-web-cicd_default` med aliaset `website`.
+
+## 5. Containere, nettverk og lagring
+
+Det er to Compose-prosjekter som deler ett eksternt nettverk:
+
+| Tjeneste | Compose-prosjekt | Container | Port på serveren | Intern port |
+| :--- | :--- | :--- | :--- | :--- |
+| Nettside | `docker-web-cicd` | `nginx-website` | `8082` | `80` |
+| Prometheus | `monitoring` | `prometheus` | `9090` | `9090` |
+| Grafana | `monitoring` | `grafana` | `3000` | `3000` |
+| Node Exporter | `monitoring` | `node-exporter` | `127.0.0.1:9100` | `9100` |
+| Blackbox Exporter | `monitoring` | `blackbox-exporter` | ingen | `9115` |
+
+- **Nettverk:** `docker-web-cicd_default` er `external` i begge filene. Det må lages før oppstart. Containerne finner hverandre på navn (`prometheus`, `node-exporter`, `blackbox-exporter`, `website`).
+- **Lagring:** `monitoring_prometheus_data` og `monitoring_grafana_data` er `external` volumer. Nettsiden har ingen data som må lagres.
+- **Porter:** `8082`, `3000` og `9090` er bundet til alle nettverkskort. Det er brannmuren som holder dem stengt mot internett. Node Exporter er bundet til `127.0.0.1`.
+
+## 6. CI/CD
+
+Workflowen er `.github/workflows/ci.yml`. Den kjører ved push og pull request mot `main`, og har `contents: read` som standard.
+
+### 6.1 Jobb `build` (`ubuntu-latest`)
+1. `docker compose config -q` for `compose.yaml` og `monitoring/compose.yaml` (med et testpassord bare for valideringen).
+2. `nginx -t` i `nginx:alpine` mot `nginx/default.conf`.
+3. `promtool check config` i `prom/prometheus:latest` mot `monitoring/prometheus.yml`.
+4. `docker build -t nginx-website:test .`
+5. Bare ved push: innlogging på GHCR med `GITHUB_TOKEN`, og så bygges og pushes et image for `linux/amd64` og `linux/arm64` til `ghcr.io/<eier>/<repo>/nginx-website` med taggene `latest` og commit-SHA. Jobben har `packages: write`.
+
+### 6.2 Jobb `deploy` (`ubuntu-latest`)
+Kjører bare ved push til `main`, og bare hvis `build` gikk bra.
+
+1. Skriver `DEPLOY_SSH_KEY` og `DEPLOY_KNOWN_HOST` fra GitHub Secrets til `~/.ssh` i runneren.
+2. Kjører `ssh` mot `DEPLOY_USER@DEPLOY_HOST` med `IdentitiesOnly=yes`, `StrictHostKeyChecking=yes` og `BatchMode=yes`, uten kommando bak.
+
+På serveren er deploy-nøkkelen låst med `restrict,command="/home/ubuntu/deploy.sh"`. Uansett hva klienten ber om, kan nøkkelen bare kjøre `deploy.sh`, og den får ikke tunnel eller videresending.
+
+### 6.3 `deploy.sh`
+Skriptet ligger i repoet som `scripts/deploy.sh`. En kopi ligger på serveren som `/home/ubuntu/deploy.sh`, og det er kopien som kjøres.
+
+1. Går til `/home/ubuntu/web-projects/docker-web-cicd`.
+2. `git pull --ff-only`. Stopper hvis det ikke går.
+3. Tagger dagens `nginx-website:local` som `nginx-website:previous`.
+4. `docker build -t nginx-website:local .`. Stopper hvis bygget feiler.
+5. `IMAGE_TAG=local docker compose -p docker-web-cicd up -d --force-recreate`.
+6. Helsesjekk: `curl` mot `http://127.0.0.1:8082/` opptil 30 ganger, 2 sekunder mellom (ca. 60 sekunder).
+7. Svarer siden, skrives `Deploy OK`, og skriptet avslutter med 0.
+8. Ellers skrives `Deploy failed, rolling back`. Hvis `nginx-website:previous` finnes, startes den igjen og sjekkes. Skriptet avslutter alltid med 1, så jobben i GitHub Actions blir rød.
+
+### 6.4 Rollback
+Rollback ruller bare tilbake **imaget**, ikke koden. Etter en rollback står produksjonsmappen fortsatt på den nye commiten fra `git pull`, mens den gamle containeren kjører. Neste vellykkede deploy retter dette.
+
+## 7. Overvåking
+
+Startes med `monitoring/compose.yaml` (prosjekt `monitoring`).
+
+### 7.1 Prometheus (`monitoring/prometheus.yml`)
+Henter data hvert 15. sekund fra tre jobber:
+1. `prometheus`: `prometheus:9090`.
+2. `node`: `node-exporter:9100`.
+3. `website`: via Blackbox Exporter. Modulen er `http_2xx`, målet er `http://website:80`. Relabeling sender forespørselen til `blackbox-exporter:9115` og beholder måladressen som `instance`.
+
+Blackbox Exporter bruker sitt standardoppsett. Ingen egen konfigurasjonsfil er montert.
+
+### 7.2 Grafana
+- Admin-bruker `admin`. Passordet kommer fra `GRAFANA_PASSWORD` i `monitoring/.env`. Uten det stopper Compose.
+- Datakilde (`provisioning/datasources/prometheus.yml`): Prometheus på `http://prometheus:9090`, uid `prometheus`, standard datakilde.
+- Dashboard (`provisioning/dashboards/dashboard.yml`): laster JSON-filer fra `/var/lib/grafana/dashboards` til mappen «Project Monitoring».
+- `dashboards/project-dashboard.json` («DevOps Monitoring Dashboard») viser status for målene, CPU, minne, disk og om nettsiden svarer.
+
+### 7.3 Node Exporter
+Kjører med `pid: host`, `/` montert som `/host` (skrivebeskyttet) og `--path.rootfs=/host`. Da kan den lese metrikker fra selve serveren.
+
+## 8. Helsesjekker
+
+| Nivå | Hvor | Hva |
+| :--- | :--- | :--- |
+| Docker | `compose.yaml` | `wget` mot nettsiden inne i containeren hvert 30. sekund |
+| Deploy | `deploy.sh` | `curl` mot `127.0.0.1:8082` etter hver deploy, styrer rollback |
+| Manuell | `scripts/health-check.sh` | 13 sjekker av containere, tjenester, mål og metrikker |
+
+`health-check.sh` sjekker:
+1. At `nginx-website`, `prometheus`, `grafana`, `node-exporter` og `blackbox-exporter` kjører (5 sjekker).
+2. At nettsiden svarer på `http://localhost:8082`.
+3. At Prometheus svarer på `/-/healthy`.
+4. At Grafana svarer på `/api/health`.
+5. At jobbene `prometheus`, `node` og `website` er `up` (bruker Python 3).
+6. At `probe_success{job="website"}` er 1.
+7. At Node Exporter gir CPU-, minne- og diskmetrikker (3 sjekker).
+
+Skriptet avslutter med 0 når alt er OK, ellers 1.
+
+## 9. Sikkerhet
+
+- Bare port 22 er åpen mot internett.
+- Deploy-nøkkelen kan bare kjøre `deploy.sh` (`restrict,command=...`).
+- GitHub Actions sjekker vertsnøkkelen mot `DEPLOY_KNOWN_HOST` (`StrictHostKeyChecking=yes`).
+- Hemmeligheter ligger i GitHub Secrets (`DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOST`, `DEPLOY_HOST`, `DEPLOY_USER`) og i `monitoring/.env` på serveren. `.env` og `monitoring/.env` står i `.gitignore`, og `.env` står i `.dockerignore`.
+- Node Exporter er bundet til `127.0.0.1`. Blackbox Exporter har ingen port ut.
+
+## 10. Kjente begrensninger
+
+- GHCR-imaget brukes ikke ved deploy. Serveren bygger sitt eget image.
+- Standard image-navn i `compose.yaml` (`ghcr.io/erikandersen/...`) stemmer ikke med det CI pusher til. Det virker bare fordi `deploy.sh` setter `IMAGE_NAME` og `IMAGE_TAG`.
+- Rollback gjelder bare imaget, ikke koden.
+- Første deploy har ingen rollback, fordi `nginx-website:previous` ikke finnes ennå.
+- `deploy.sh` oppdaterer ikke overvåkingen.
+- Endringer i `scripts/deploy.sh` gjelder ikke før kopien på serveren er oppdatert.
+- Prometheus, Grafana og exporterne bruker `latest`. CI sjekker Nginx med `nginx:alpine` i stedet for `1.31.9-alpine`.
+- `MONITORING_NETWORK` i `monitoring/.env.example` brukes ikke av noen fil.
+
+## 11. Sammendrag
+
+| Område | Løsning |
+| :--- | :--- |
+| Server | Oracle Cloud Always Free, Stockholm, Ubuntu 24.04, ca. 1 GB RAM |
+| Webserver | Nginx `1.31.9-alpine`, port `8082:80` |
+| CI | GitHub Actions, `ubuntu-latest`, validering + bygg + GHCR |
+| CD | GitHub Actions over SSH, låst nøkkel, `deploy.sh` på serveren |
+| Deploy | Lokalt bygg, `--force-recreate`, helsesjekk, rollback av imaget |
+| Overvåking | Prometheus, Grafana, Node Exporter, Blackbox Exporter |
+| Nettverk | Eksternt Docker-nettverk `docker-web-cicd_default` |
+| Tilgang | Bare SSH (port 22), tjenester via SSH-tunnel |
