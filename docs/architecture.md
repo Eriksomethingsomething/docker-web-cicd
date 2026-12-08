@@ -1,6 +1,6 @@
 # Arkitektur
 
-Dette dokumentet beskriver hvordan prosjektet er bygget opp i dag. Se [README.md](../README.md) for en kortere oversikt.
+Dette dokumentet beskriver hvordan prosjektet er bygget opp i dag. Se [README.md](../README.md) for en kortere oversikt. (test)
 
 ## 1. Oversikt
 
