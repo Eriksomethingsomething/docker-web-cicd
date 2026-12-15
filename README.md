@@ -4,6 +4,11 @@
 
 [![CI/CD Pipeline](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml)
 
+## Serveroppsett
+Serveren settes opp og sikres med Ansible i
+[ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle):
+SSH-sikkerhet, sikkerhetsoppdateringer, swap, Docker og første oppstart av nettsiden.
+
 ## Kort beskrivelse
 
 En statisk nettside (demobutikken «TRAILBOUND») som kjører i en Nginx-container. GitHub Actions sjekker og bygger prosjektet, og deployer til en Oracle Cloud-server over SSH. Prometheus, Grafana, Node Exporter og Blackbox Exporter overvåker serveren og nettsiden.
