@@ -6,10 +6,11 @@ export IMAGE_NAME=nginx-website
 check() { for i in $(seq 1 30); do curl -fsS "$URL" >/dev/null && return 0; sleep 2; done; return 1; }
 
 git pull --ff-only || exit 1
-docker tag nginx-website:local nginx-website:previous 2>/dev/null || true
 docker build -t nginx-website:local . || exit 1
 
 if IMAGE_TAG=local docker compose -p docker-web-cicd up -d --force-recreate && check; then
+  # Bare en versjon som har bestått sjekken, blir reserve
+  docker tag nginx-website:local nginx-website:previous
   echo "Deploy OK"; exit 0
 fi
 
