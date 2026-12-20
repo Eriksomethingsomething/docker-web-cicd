@@ -33,9 +33,9 @@ flowchart TD
     subgraph SERVER["Oracle Cloud-server (Ubuntu 24.04)"]
         SCRIPT["deploy.sh"]
         subgraph NET["Docker-nettverk: docker-web-cicd_default"]
-            WEB["nginx-website<br>8082 → 80"]
-            PROM["prometheus<br>9090"]
-            GRAF["grafana<br>3000"]
+            WEB["nginx-website<br>127.0.0.1:8082 → 80"]
+            PROM["prometheus<br>127.0.0.1:9090"]
+            GRAF["grafana<br>127.0.0.1:3000"]
             NODE["node-exporter<br>127.0.0.1:9100"]
             BB["blackbox-exporter<br>9115 (bare internt)"]
         end
@@ -86,7 +86,7 @@ docker-web-cicd/
 │   ├── deploy.sh              # Deploy med helsesjekk og rollback
 │   ├── health-check.sh        # 13 sjekker av containere, tjenester og metrikker
 │   └── diagnose.sh            # Skriver ut status for server og containere (bare lesing)
-├── docs/                      # Utdatert: beskriver et tidligere oppsett
+├── docs/                      # architecture.md og operations.md (se Kjente begrensninger)
 ├── CLAUDE.md, GEMINI.md       # Instruksjoner til AI-assistenter
 └── README.md, README.en.md
 ```
@@ -106,8 +106,10 @@ ssh -L 8082:localhost:8082 -L 3000:localhost:3000 -L 9090:localhost:9090 <bruker
 | Nettside | http://localhost:8082 | |
 | Grafana | http://localhost:3000 | Bruker `admin`, passord fra `GRAFANA_PASSWORD` |
 | Prometheus | http://localhost:9090 | |
-| Node Exporter | http://localhost:9100/metrics | Bare på serveren (bundet til `127.0.0.1`). Legg til `-L 9100:localhost:9100` ved behov |
+| Node Exporter | http://localhost:9100/metrics | Legg til `-L 9100:localhost:9100` ved behov |
 | Blackbox Exporter | – | Ingen port ut. Bare tilgjengelig inne i Docker-nettverket |
+
+Alle publiserte porter er bundet til `127.0.0.1`, så de svarer bare på selve serveren. SSH-tunnelen er eneste vei inn.
 
 ## Kom i gang
 
@@ -160,15 +162,17 @@ Workflowen ligger i `.github/workflows/ci.yml` og kjører ved push og pull reque
 
 **Jobb `deploy`** (bare ved push til `main`, etter at `build` er godkjent):
 1. Legger SSH-nøkkel og `known_hosts` fra GitHub Secrets inn i runneren.
-2. Kobler til serveren med `ssh` uten kommando bak. På serveren kjøres `deploy.sh`.
+2. Kobler til serveren med `ssh` uten kommando bak. Deploy-nøkkelen er låst i `authorized_keys` med `restrict,command="/home/ubuntu/deploy.sh"`, så den kan bare kjøre `deploy.sh`. Den kan ikke åpne et skall, videresende porter eller kjøre andre kommandoer.
 
 **`scripts/deploy.sh`** gjør dette på serveren:
-1. `git pull --ff-only` i `/home/ubuntu/web-projects/docker-web-cicd`.
-2. Tagger dagens `nginx-website:local` som `nginx-website:previous`.
-3. Bygger nytt image lokalt som `nginx-website:local`.
-4. Starter nettsiden på nytt med `docker compose up -d --force-recreate`.
-5. Helsesjekk: prøver `http://127.0.0.1:8082/` opptil 30 ganger, med 2 sekunder mellom.
-6. Feiler sjekken, startes `nginx-website:previous` igjen, og skriptet avslutter med feil.
+1. `git pull --ff-only` i `/home/ubuntu/web-projects/docker-web-cicd`. Stopper hvis det ikke går.
+2. Bygger nytt image lokalt som `nginx-website:local`. Stopper hvis bygget feiler.
+3. Starter nettsiden på nytt med `docker compose up -d --force-recreate`.
+4. Helsesjekk: prøver `http://127.0.0.1:8082/` opptil 30 ganger, med 2 sekunder mellom (ca. 60 sekunder).
+5. Består sjekken, tagges `nginx-website:local` som `nginx-website:previous`. Bare en versjon som har bestått sjekken, blir reserve.
+6. Feiler sjekken, startes `nginx-website:previous` igjen, og skriptet avslutter med feil, slik at jobben blir rød i GitHub Actions.
+
+Serveren kjører kopien `/home/ubuntu/deploy.sh`, ikke filen i repoet. Kopien og deploy-nøkkelen legges på plass av `playbooks/apper/deploy.yml` i [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle).
 
 GitHub Secrets som brukes: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOST`, `DEPLOY_HOST`, `DEPLOY_USER` og den innebygde `GITHUB_TOKEN`.
 
@@ -190,6 +194,7 @@ Overvåkingen startes separat med `monitoring/compose.yaml` og deler nettverket 
 - **Grafana** får datakilden Prometheus og dashboardet «DevOps Monitoring Dashboard» lastet automatisk (mappen «Project Monitoring»). Dashboardet viser status for målene, CPU, minne, disk og om nettsiden svarer.
 - **Node Exporter** leser serverens metrikker via `pid: host` og `/` montert skrivebeskyttet.
 - Data lagres i volumene `monitoring_prometheus_data` og `monitoring_grafana_data`.
+- **Varsling** gjøres ikke her, men av [Oppetidsvakt](https://github.com/Eriksomethingsomething/oppetidsvakt). Det er en Python-tjeneste under systemd som sjekker `http://localhost:8082` hvert 10. sekund og varsler med ntfy og e-post når nettsiden går ned eller kommer opp igjen.
 
 ## Helsesjekk
 
@@ -213,7 +218,9 @@ Det finnes tre nivåer:
 ## Sikkerhet
 
 - Bare port 22 er åpen mot internett. Nettside, Grafana og Prometheus nås via SSH-tunnel.
-- Node Exporter er bundet til `127.0.0.1`, og Blackbox Exporter har ingen port ut.
+- Alle publiserte porter (8082, 3000, 9090, 9100) er bundet til `127.0.0.1`, og Blackbox Exporter har ingen port ut. Dette er viktig fordi porter som Docker publiserer, går utenom brannmurens `INPUT`-regler. Brannmuren alene ville ikke stengt dem.
+- Deploy-nøkkelen kan bare kjøre `deploy.sh` (`restrict,command=...` i `authorized_keys`). Full admin-tilgang til serveren ligger ikke i GitHub.
+- Selve serveren sikres med Ansible i [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle): ingen root-innlogging, ingen passord over SSH, brannmur og automatiske sikkerhetsoppdateringer.
 - Grafana-passordet ligger i `monitoring/.env`, som er i `.gitignore`. Compose stopper hvis passordet mangler.
 - `.env` er også utelatt fra Docker-imaget via `.dockerignore`.
 - SSH-nøkkel, vertsadresse og bruker ligger i GitHub Secrets, ikke i repoet.
@@ -222,14 +229,18 @@ Det finnes tre nivåer:
 
 ## Kjente begrensninger
 
-- **GHCR-imaget brukes ikke ved deploy.** CI bygger og pusher et image for to arkitekturer, men `deploy.sh` bygger sitt eget image på serveren.
+- **GHCR-imaget brukes ikke ved deploy.** CI bygger og pusher et image for to arkitekturer, men `deploy.sh` bygger sitt eget image på serveren. Serveren er x86, så `arm64`-bygget brukes ikke i det hele tatt.
 - **Standard image-navn i `compose.yaml` stemmer ikke med CI.** `compose.yaml` peker til `ghcr.io/erikandersen/...`, mens CI pusher til `ghcr.io/eriksomethingsomething/...`. Det virker bare fordi `deploy.sh` setter `IMAGE_NAME` og `IMAGE_TAG`.
 - **Rollback gjelder bare imaget.** Koden fra `git pull` blir liggende, selv om den gamle containeren startes igjen.
 - **Første deploy har ingen rollback,** fordi `nginx-website:previous` ikke finnes ennå.
 - **`deploy.sh` oppdaterer ikke overvåkingen.** Endringer i `monitoring/` må startes på nytt for hånd.
 - **Deploy-sjekken ser bare på nettsiden.** `health-check.sh` kjøres ikke automatisk.
-- **Portene 8082, 3000 og 9090 er bundet til alle nettverkskort** i Compose. Det er brannmuren som holder dem stengt mot internett.
+- **Endringer i `scripts/deploy.sh` gjelder ikke av seg selv.** Serveren kjører kopien `~/deploy.sh`, som bare oppdateres når `deploy.yml` i ansible-oracle kjøres.
+- **To deploy kan kjøre samtidig.** Workflowen har ingen `concurrency:`, så to raske pusher til `main` kan starte `deploy.sh` to ganger på en gang.
+- **Ingen sikkerhetsskanning i pipelinen.** CI skanner ikke imaget for sårbarheter og leter ikke etter hemmeligheter i koden (for eksempel med Trivy eller gitleaks).
+- **Ingen minnegrense på containerne.** Serveren har ca. 1 GB RAM, og ingen tjeneste har `mem_limit`.
 - **Bilder uten fast versjon:** Prometheus, Grafana og exporterne bruker `latest`, og CI sjekker Nginx med `nginx:alpine` i stedet for `1.31.9-alpine`.
+- **Nettsiden er ikke offentlig.** Den nås bare via SSH-tunnel, og det finnes ingen HTTPS.
 - `MONITORING_NETWORK` i `.env.example` brukes ikke av noen fil.
 - `html/style.css` henter skrifttyper fra Google Fonts.
-- `docs/` er utdatert og beskriver et tidligere oppsett.
+- `docs/` er ikke oppdatert etter de to siste endringene (rekkefølgen i `deploy.sh` og at portene er bundet til `127.0.0.1`). README er riktig.

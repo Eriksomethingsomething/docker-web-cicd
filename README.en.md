@@ -4,6 +4,11 @@
 
 [![CI/CD Pipeline](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml)
 
+## Server setup
+The server is set up and secured with Ansible in
+[ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle):
+SSH security, security updates, swap, Docker and the first start of the website.
+
 ## Short description
 
 A static website (the "TRAILBOUND" demo store) running in an Nginx container. GitHub Actions checks and builds the project, and deploys to an Oracle Cloud server over SSH. Prometheus, Grafana, Node Exporter and Blackbox Exporter monitor the server and the website.
@@ -28,9 +33,9 @@ flowchart TD
     subgraph SERVER["Oracle Cloud server (Ubuntu 24.04)"]
         SCRIPT["deploy.sh"]
         subgraph NET["Docker network: docker-web-cicd_default"]
-            WEB["nginx-website<br>8082 → 80"]
-            PROM["prometheus<br>9090"]
-            GRAF["grafana<br>3000"]
+            WEB["nginx-website<br>127.0.0.1:8082 → 80"]
+            PROM["prometheus<br>127.0.0.1:9090"]
+            GRAF["grafana<br>127.0.0.1:3000"]
             NODE["node-exporter<br>127.0.0.1:9100"]
             BB["blackbox-exporter<br>9115 (internal only)"]
         end
@@ -81,7 +86,7 @@ docker-web-cicd/
 │   ├── deploy.sh              # Deploy with health check and rollback
 │   ├── health-check.sh        # 13 checks of containers, services and metrics
 │   └── diagnose.sh            # Prints server and container status (read-only)
-├── docs/                      # Outdated: describes an earlier setup
+├── docs/                      # architecture.md and operations.md (see Known limitations)
 ├── CLAUDE.md, GEMINI.md       # Instructions for AI assistants
 └── README.md, README.en.md
 ```
@@ -101,8 +106,10 @@ Then open in the browser on your own machine:
 | Website | http://localhost:8082 | |
 | Grafana | http://localhost:3000 | User `admin`, password from `GRAFANA_PASSWORD` |
 | Prometheus | http://localhost:9090 | |
-| Node Exporter | http://localhost:9100/metrics | Only on the server (bound to `127.0.0.1`). Add `-L 9100:localhost:9100` if needed |
+| Node Exporter | http://localhost:9100/metrics | Add `-L 9100:localhost:9100` if needed |
 | Blackbox Exporter | – | No published port. Only reachable inside the Docker network |
+
+All published ports are bound to `127.0.0.1`, so they only answer on the server itself. The SSH tunnel is the only way in.
 
 ## Getting started
 
@@ -155,15 +162,17 @@ The workflow is in `.github/workflows/ci.yml` and runs on push and pull request 
 
 **Job `deploy`** (only on push to `main`, after `build` has passed):
 1. Writes the SSH key and `known_hosts` from GitHub Secrets into the runner.
-2. Connects to the server with `ssh` with no command after it. `deploy.sh` runs on the server.
+2. Connects to the server with `ssh` with no command after it. The deploy key is locked in `authorized_keys` with `restrict,command="/home/ubuntu/deploy.sh"`, so it can only run `deploy.sh`. It cannot open a shell, forward ports or run other commands.
 
 **`scripts/deploy.sh`** does this on the server:
-1. `git pull --ff-only` in `/home/ubuntu/web-projects/docker-web-cicd`.
-2. Tags the current `nginx-website:local` as `nginx-website:previous`.
-3. Builds a new image locally as `nginx-website:local`.
-4. Restarts the website with `docker compose up -d --force-recreate`.
-5. Health check: tries `http://127.0.0.1:8082/` up to 30 times, 2 seconds apart.
-6. If the check fails, `nginx-website:previous` is started again and the script exits with an error.
+1. `git pull --ff-only` in `/home/ubuntu/web-projects/docker-web-cicd`. Stops if it fails.
+2. Builds a new image locally as `nginx-website:local`. Stops if the build fails.
+3. Restarts the website with `docker compose up -d --force-recreate`.
+4. Health check: tries `http://127.0.0.1:8082/` up to 30 times, 2 seconds apart (about 60 seconds).
+5. If the check passes, `nginx-website:local` is tagged as `nginx-website:previous`. Only a version that has passed the check becomes the fallback.
+6. If the check fails, `nginx-website:previous` is started again and the script exits with an error, so the job turns red in GitHub Actions.
+
+The server runs the copy `/home/ubuntu/deploy.sh`, not the file in the repo. The copy and the deploy key are put in place by `playbooks/apper/deploy.yml` in [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle).
 
 GitHub Secrets used: `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOST`, `DEPLOY_HOST`, `DEPLOY_USER` and the built-in `GITHUB_TOKEN`.
 
@@ -185,6 +194,7 @@ The monitoring is started separately with `monitoring/compose.yaml` and shares t
 - **Grafana** gets the Prometheus data source and the "DevOps Monitoring Dashboard" loaded automatically (folder "Project Monitoring"). The dashboard shows target status, CPU, memory, disk and whether the website responds.
 - **Node Exporter** reads the server's metrics via `pid: host` and `/` mounted read-only.
 - Data is stored in the volumes `monitoring_prometheus_data` and `monitoring_grafana_data`.
+- **Alerting** is not done here, but by [Oppetidsvakt](https://github.com/Eriksomethingsomething/oppetidsvakt). It is a Python service under systemd that checks `http://localhost:8082` every 10 seconds and alerts with ntfy and email when the website goes down or comes back up.
 
 ## Health check
 
@@ -208,7 +218,9 @@ There are three levels:
 ## Security
 
 - Only port 22 is open to the internet. The website, Grafana and Prometheus are reached through an SSH tunnel.
-- Node Exporter is bound to `127.0.0.1`, and Blackbox Exporter has no published port.
+- All published ports (8082, 3000, 9090, 9100) are bound to `127.0.0.1`, and Blackbox Exporter has no published port. This matters because ports published by Docker bypass the firewall's `INPUT` rules. The firewall alone would not close them.
+- The deploy key can only run `deploy.sh` (`restrict,command=...` in `authorized_keys`). Full admin access to the server is not stored in GitHub.
+- The server itself is secured with Ansible in [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle): no root login, no SSH passwords, a firewall and automatic security updates.
 - The Grafana password is in `monitoring/.env`, which is in `.gitignore`. Compose stops if the password is missing.
 - `.env` is also excluded from the Docker image via `.dockerignore`.
 - The SSH key, host address and user are stored in GitHub Secrets, not in the repo.
@@ -217,14 +229,18 @@ There are three levels:
 
 ## Known limitations
 
-- **The GHCR image is not used for deploy.** CI builds and pushes an image for two architectures, but `deploy.sh` builds its own image on the server.
+- **The GHCR image is not used for deploy.** CI builds and pushes an image for two architectures, but `deploy.sh` builds its own image on the server. The server is x86, so the `arm64` build is not used at all.
 - **The default image name in `compose.yaml` does not match CI.** `compose.yaml` points to `ghcr.io/erikandersen/...`, while CI pushes to `ghcr.io/eriksomethingsomething/...`. It only works because `deploy.sh` sets `IMAGE_NAME` and `IMAGE_TAG`.
 - **Rollback only covers the image.** The code from `git pull` stays in place, even when the old container is started again.
 - **The first deploy has no rollback,** because `nginx-website:previous` does not exist yet.
 - **`deploy.sh` does not update the monitoring.** Changes in `monitoring/` must be restarted by hand.
 - **The deploy check only looks at the website.** `health-check.sh` is not run automatically.
-- **Ports 8082, 3000 and 9090 are bound to all network interfaces** in Compose. The firewall is what keeps them closed to the internet.
+- **Changes to `scripts/deploy.sh` do not apply on their own.** The server runs the copy `~/deploy.sh`, which is only updated when `deploy.yml` in ansible-oracle is run.
+- **Two deploys can run at the same time.** The workflow has no `concurrency:`, so two quick pushes to `main` can start `deploy.sh` twice at once.
+- **No security scanning in the pipeline.** CI does not scan the image for vulnerabilities or look for secrets in the code (for example with Trivy or gitleaks).
+- **No memory limit on the containers.** The server has about 1 GB of RAM, and no service has `mem_limit`.
 - **Images without a fixed version:** Prometheus, Grafana and the exporters use `latest`, and CI checks Nginx with `nginx:alpine` instead of `1.31.9-alpine`.
+- **The website is not public.** It is only reachable through an SSH tunnel, and there is no HTTPS.
 - `MONITORING_NETWORK` in `.env.example` is not used by any file.
 - `html/style.css` loads fonts from Google Fonts.
-- `docs/` is outdated and describes an earlier setup.
+- `docs/` has not been updated after the two latest changes (the order in `deploy.sh` and the ports bound to `127.0.0.1`). The README is correct.
