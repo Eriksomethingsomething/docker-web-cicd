@@ -75,7 +75,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-
+    concurrency:
+      group: deploy-produksjon
+      cancel-in-progress: false
     steps:
       - name: Set up SSH
         env:
