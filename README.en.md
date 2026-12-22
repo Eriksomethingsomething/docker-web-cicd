@@ -4,10 +4,17 @@
 
 [![CI/CD Pipeline](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml)
 
-## Server setup
-The server is set up and secured with Ansible in
-[ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle):
-SSH security, security updates, swap, Docker and the first start of the website.
+## One system, three projects
+
+Three projects together run a website on an Oracle Cloud server, from an empty account to an alert on my phone:
+
+| Project | Role |
+| :--- | :--- |
+| [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle) | **Builds the server.** Terraform creates it, and Ansible secures it and sets it up |
+| **docker-web-cicd** (this one) | **Delivers the website.** Every push to `main` is tested, built and deployed automatically, with rollback |
+| [oppetidsvakt](https://github.com/Eriksomethingsomething/oppetidsvakt) | **Keeps watch.** Checks the website every 10 seconds and alerts by phone and email |
+
+The diagram under [Architecture](#architecture) shows how they fit together.
 
 ## Short description
 
@@ -21,6 +28,11 @@ The server is Oracle Cloud Always Free in Stockholm running Ubuntu 24.04.
 flowchart TD
     DEV["Developer"] -->|git push / pull request| REPO["GitHub repo"]
 
+    subgraph ADMINPC["ansible-oracle: run from Mac or Windows"]
+        TF["Terraform<br>creates the server in Oracle"]
+        ANS["Ansible<br>security, Docker, apps"]
+    end
+
     subgraph GHA["GitHub Actions (ubuntu-latest)"]
         BUILD["Job: build<br>validates config, builds image,<br>pushes to GHCR on push"]
         DEPLOY["Job: deploy<br>only on push to main"]
@@ -32,6 +44,7 @@ flowchart TD
 
     subgraph SERVER["Oracle Cloud server (Ubuntu 24.04)"]
         SCRIPT["deploy.sh"]
+        VAKT["oppetidsvakt<br>systemd service"]
         subgraph NET["Docker network: docker-web-cicd_default"]
             WEB["nginx-website<br>127.0.0.1:8082 → 80"]
             PROM["prometheus<br>127.0.0.1:9090"]
@@ -41,6 +54,8 @@ flowchart TD
         end
     end
 
+    TF -->|creates| SERVER
+    ANS -->|SSH: first setup,<br>deploy.sh and deploy key| SERVER
     DEPLOY -->|SSH, port 22| SCRIPT
     SCRIPT -->|git pull --ff-only| REPO
     SCRIPT -->|docker build + compose up| WEB
@@ -48,6 +63,8 @@ flowchart TD
     PROM --> BB
     BB -->|http://website:80| WEB
     GRAF --> PROM
+    VAKT -->|checks every 10 seconds| WEB
+    VAKT -->|alert on down/up| NTFY["ntfy + email"]
     ADMIN["Administrator"] -->|SSH tunnel, port 22| SERVER
 ```
 
