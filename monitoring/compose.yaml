@@ -1,6 +1,6 @@
 services:
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.16.0
     container_name: prometheus
     ports:
       - "127.0.0.1:9090:9090"
@@ -14,7 +14,7 @@ services:
       - monitoring
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.3.2
     container_name: grafana
     ports:
       - "127.0.0.1:3000:3000"
@@ -30,7 +30,7 @@ services:
       - monitoring
 
   node-exporter:
-    image: prom/node-exporter:latest
+    image: prom/node-exporter:v1.13.1
     container_name: node-exporter
     ports:
       - "127.0.0.1:9100:9100"
@@ -44,7 +44,7 @@ services:
       - monitoring
 
   blackbox-exporter:
-    image: prom/blackbox-exporter:latest
+    image: prom/blackbox-exporter:v0.29.1
     container_name: blackbox-exporter
     restart: unless-stopped
     networks:
