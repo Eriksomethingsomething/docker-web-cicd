@@ -2,6 +2,7 @@ services:
   website:
     image: ${IMAGE_NAME:-ghcr.io/erikandersen/docker-web-cicd/nginx-website}:${IMAGE_TAG:-latest}
     container_name: nginx-website
+    mem_limit: 64m
     ports:
       - "127.0.0.1:8082:80"
     restart: unless-stopped
