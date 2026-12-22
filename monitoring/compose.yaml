@@ -2,6 +2,7 @@ services:
   prometheus:
     image: prom/prometheus:v3.16.0
     container_name: prometheus
+    mem_limit: 256m
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
@@ -16,6 +17,7 @@ services:
   grafana:
     image: grafana/grafana:13.3.2
     container_name: grafana
+    mem_limit: 384m
     ports:
       - "127.0.0.1:3000:3000"
     environment:
@@ -32,6 +34,7 @@ services:
   node-exporter:
     image: prom/node-exporter:v1.13.1
     container_name: node-exporter
+    mem_limit: 64m
     ports:
       - "127.0.0.1:9100:9100"
     command:
@@ -46,6 +49,7 @@ services:
   blackbox-exporter:
     image: prom/blackbox-exporter:v0.29.1
     container_name: blackbox-exporter
+    mem_limit: 64m
     restart: unless-stopped
     networks:
       - monitoring
