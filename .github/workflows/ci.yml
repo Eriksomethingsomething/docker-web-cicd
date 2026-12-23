@@ -58,6 +58,16 @@ jobs:
       - name: Build Docker image
         run: docker build -t nginx-website:test .
 
+      - name: Let etter sårbarheter med Trivy
+        run: |
+          docker save nginx-website:test -o "$RUNNER_TEMP/image.tar"
+          docker run --rm -v "$RUNNER_TEMP:/work" \
+            ghcr.io/aquasecurity/trivy:0.77.0 image \
+            --input /work/image.tar \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1
+
       - name: Login to GitHub Container Registry
         if: github.event_name == 'push'
         run: |
