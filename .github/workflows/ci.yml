@@ -12,7 +12,19 @@ permissions:
   contents: read
 
 jobs:
+  hemmeligheter:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hent koden med hele historikken
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Let etter hemmeligheter med Gitleaks
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose
+
   build:
+    needs: hemmeligheter
     runs-on: ubuntu-latest
     permissions:
       contents: read
