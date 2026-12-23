@@ -2,6 +2,8 @@
 
 FROM nginx:1.31.9-alpine
 
+RUN apk upgrade --no-cache
+
 
 COPY html/ /usr/share/nginx/html/
 
