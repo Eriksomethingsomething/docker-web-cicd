@@ -32,9 +32,12 @@ ssh -L 8082:localhost:8082 -L 3000:localhost:3000 -L 9090:localhost:9090 <bruker
 | Tjeneste | Adresse på din maskin |
 | :--- | :--- |
 | Nettside | http://localhost:8082 |
-| Grafana | http://localhost:3000 (bruker `admin`) |
+| Grafana | http://localhost:3000 (bruker `admin`, passord fra `GRAFANA_PASSWORD`) |
 | Prometheus | http://localhost:9090 (mål: http://localhost:9090/targets) |
 | Node Exporter | Legg til `-L 9100:localhost:9100`, åpne http://localhost:9100/metrics |
+| Blackbox Exporter | Ingen port ut. Bare tilgjengelig inne i Docker-nettverket |
+
+Alle publiserte porter er bundet til `127.0.0.1`, så de svarer bare på selve serveren. SSH-tunnelen er eneste vei inn.
 
 Bruk din vanlige SSH-nøkkel. Deploy-nøkkelen kan ikke brukes til tunnel, fordi den er låst med `restrict,command="/home/ubuntu/deploy.sh"`.
 
@@ -42,8 +45,8 @@ Bruk din vanlige SSH-nøkkel. Deploy-nøkkelen kan ikke brukes til tunnel, fordi
 
 ### 3.1 Vanlig deploy
 1. Gjør endringen i en branch i din lokale kopi.
-2. Åpne en pull request mot `main`. Jobben `build` validerer og bygger.
-3. Merge til `main`. Jobben `deploy` kobler til serveren og kjører `deploy.sh`.
+2. Åpne en pull request mot `main`. Jobben `hemmeligheter` kjører Gitleaks, og `build` kjører Trivy, validerer og bygger. Feiler en av dem, se [6.9](#69-ci-stopper-på-gitleaks) og [6.10](#610-ci-stopper-på-trivy).
+3. Merge til `main`. Jobben `deploy` kobler til serveren og kjører `deploy.sh`. Kommer det en ny push mens en deploy kjører, venter den nye til den første er ferdig.
 4. Se loggen i GitHub Actions:
    - `Deploy OK`: ferdig.
    - `Deploy failed, rolling back` og `Rolled back`: den nye versjonen feilet, og det gamle imaget kjører igjen.
@@ -72,7 +75,7 @@ Serveren kjører kopien `/home/ubuntu/deploy.sh`, ikke `scripts/deploy.sh`. Sjek
 diff ~/web-projects/docker-web-cicd/scripts/deploy.sh ~/deploy.sh && echo "Like"
 ```
 
-Er de ulike, må kopien på serveren oppdateres separat.
+Er de ulike, må kopien oppdateres ved å kjøre `playbooks/apper/deploy.yml` i ansible-oracle.
 
 ## 4. Daglig sjekk
 
@@ -105,10 +108,14 @@ docker images nginx-website                 # taggene local og previous
 ## 5. Vedlikehold
 
 ### 5.1 Minne
-Serveren har ca. 1 GB RAM. Fem containere pluss `docker build` ved deploy kan bli trangt. Følg med:
+Serveren har ca. 1 GB RAM. Fem containere pluss `docker build` ved deploy kan bli trangt. Hver container har en minnegrense (`mem_limit`), til sammen 832 MB. Følg med:
 ```bash
 free -h
-docker stats --no-stream
+docker stats --no-stream   # kolonnen LIMIT viser grensen
+```
+Bruker en container mer enn grensen, stopper Linux prosessen i den containeren. De andre containerne berøres ikke. Se etter `OOMKilled`:
+```bash
+docker inspect -f '{{.Name}} {{.State.OOMKilled}}' nginx-website prometheus grafana node-exporter blackbox-exporter
 ```
 Ikke installer tunge verktøy på serveren.
 
@@ -162,7 +169,7 @@ curl -sI http://localhost:8082 | head -5
 
 **Lokalt, før ny push** (samme sjekk som CI):
 ```bash
-docker run --rm -v "$PWD/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine nginx -t
+docker run --rm -v "$PWD/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31.9-alpine nginx -t
 ```
 
 Rett feilen, commit og push på nytt. Se også [3.3](#33-etter-en-rollback).
@@ -221,3 +228,73 @@ Datakilden skal peke til `http://prometheus:9090` (`monitoring/grafana/provision
 - **Porten er opptatt lokalt:** bruk en annen lokal port, for eksempel `-L 18082:localhost:8082`, og åpne http://localhost:18082.
 - **Siden svarer ikke:** sjekk på serveren at tjenesten svarer lokalt, for eksempel `curl -sI http://localhost:8082`.
 - **Du brukte deploy-nøkkelen:** den kan ikke lage tunnel. Bruk din vanlige nøkkel.
+
+### 6.9 CI stopper på Gitleaks
+**Tegn:** jobben `hemmeligheter` er rød. Ingenting bygges eller deployes.
+
+**Sjekk:** loggen viser fil, commit og regel. Selve verdien er sladdet (`--redact`).
+
+- **Ekte hemmelighet:** regn den som lekket, og bytt den der den hører hjemme (nytt passord, ny nøkkel). Å slette den i en ny commit er ikke nok, fordi den ligger i historikken.
+- **Ikke en hemmelighet** (for eksempel en testverdi): sjekk nøye før du gjør noe annet. Ikke slå av sjekken.
+
+Kjør samme sjekk lokalt fra rotmappen i repoet:
+```bash
+docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose
+```
+
+### 6.10 CI stopper på Trivy
+**Tegn:** steget «Let etter usikkert oppsett med Trivy» eller «Let etter sårbarheter med Trivy» feiler i `build`.
+
+- **Oppsett:** loggen viser filen, linjen og hva som er usikkert. Rett oppsettet.
+- **Image:** loggen viser pakken, sårbarheten og versjonen som retter den. Det kan holde å bygge på nytt (`apk upgrade` henter nyere pakker), eller å gå over til en nyere Nginx-versjon i `Dockerfile` og i `ci.yml`.
+
+Kjør samme sjekk av oppsettet lokalt fra rotmappen i repoet:
+```bash
+docker run --rm -v "$PWD:/repo:ro" ghcr.io/aquasecurity/trivy:0.77.0 config --severity HIGH,CRITICAL /repo
+```
+
+Husk at grønn Trivy ikke betyr at alt er trygt. Den finner bare det den har regler for.
+
+## 7. Kjøre lokalt
+
+Slik starter du alt på din egen maskin, for eksempel for å teste en endring. Krever Docker og Docker Compose. Kommandoene kjøres fra rotmappen i repoet.
+
+**1. Lag nettverket og volumene.** Begge Compose-filene bruker dem som `external`, så de må finnes først:
+
+```bash
+docker network create docker-web-cicd_default
+docker volume create monitoring_prometheus_data
+docker volume create monitoring_grafana_data
+```
+
+**2. Sett Grafana-passordet.** Grafana starter ikke uten `GRAFANA_PASSWORD`:
+
+```bash
+cp monitoring/.env.example monitoring/.env
+# Rediger monitoring/.env og sett et sterkt passord
+```
+
+**3. Start overvåkingen:**
+
+```bash
+docker compose -p monitoring -f monitoring/compose.yaml up -d
+```
+
+**4. Bygg og start nettsiden** (slik `deploy.sh` gjør det):
+
+```bash
+docker build -t nginx-website:local .
+IMAGE_NAME=nginx-website IMAGE_TAG=local docker compose -p docker-web-cicd up -d
+```
+
+**5. Sjekk at alt virker:**
+
+```bash
+./scripts/health-check.sh
+```
+
+**6. Slå på Gitleaks før hver commit** (én gang per maskin):
+
+```bash
+pre-commit install
+```
