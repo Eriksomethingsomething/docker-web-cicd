@@ -39,7 +39,7 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" \
             ghcr.io/aquasecurity/trivy:0.77.0 config \
             --severity HIGH,CRITICAL \
-            --exit-code 0 \
+            --exit-code 1 \
             /repo
 
       - name: Validate Docker Compose files
