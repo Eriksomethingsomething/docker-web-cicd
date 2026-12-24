@@ -1,82 +1,174 @@
 # docker-web-cicd
 
-[English version](README.en.md)
+[Norsk versjon](README.no.md)
 
 [![CI/CD Pipeline](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/Eriksomethingsomething/docker-web-cicd/actions/workflows/ci.yml)
 
-En statisk nettside (demobutikken «TRAILBOUND») i en Nginx-container på en Oracle Cloud-server (Always Free, Stockholm, Ubuntu 24.04). Hver push til `main` blir sjekket, bygget og deployet automatisk over SSH, med helsesjekk og rollback. Prometheus og Grafana overvåker serveren og nettsiden.
+A static website (the "TRAILBOUND" demo store) served by Nginx in a Docker container on an Oracle Cloud Always Free server (Ubuntu 24.04). Every push to `main` is scanned for secrets and misconfigurations, built, and deployed automatically over SSH, with a health check and automatic rollback. Prometheus and Grafana monitor both the server and the website.
 
-## Fra DevOps til DevSecOps
+## Getting Started
 
-Prosjektet startet som DevOps: automatisk bygg og deploy. Nå er det DevSecOps: sikkerhetssjekker er en del av pipelinen, ikke noe som gjøres etterpå. Gitleaks leter etter hemmeligheter, og Trivy sjekker oppsettet og imaget. Finner de noe alvorlig, stopper pipelinen før noe blir pushet eller deployet.
+### Prerequisites
 
-## Ett system i tre prosjekter
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose v2
+- Git
+- `curl` and `python3` (used by `scripts/health-check.sh`)
+- Optional: [pre-commit](https://pre-commit.com/) to run Gitleaks before each commit
 
-| Prosjekt | Rolle |
-| :--- | :--- |
-| [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle) | **Setter opp serveren.** Ansible sikrer den og setter den opp. Terraform lager en testserver |
-| **docker-web-cicd** (dette) | **Leverer nettsiden.** Hver push til `main` blir testet, bygget og deployet automatisk, med rollback |
-| [oppetidsvakt](https://github.com/Eriksomethingsomething/oppetidsvakt) | **Passer på.** Sjekker nettsiden hvert 10. sekund og varsler på mobil og e-post |
+### Installation
 
-## Arkitektur
+1. Clone the repository:
 
-```mermaid
-flowchart LR
-    subgraph SERVER["Oracle Cloud-server"]
-        WEB["Nettside<br>Nginx"]
-        MON["Prometheus<br>+ Grafana"]
-        VAKT["Oppetidsvakt"]
-    end
+   ```bash
+   git clone https://github.com/Eriksomethingsomething/docker-web-cicd.git
+   cd docker-web-cicd
+   ```
 
-    DEV["Utvikler"] -->|push| REPO["GitHub"]
-    REPO --> CI["GitHub Actions<br>Gitleaks → Trivy → bygg → deploy"]
-    CI -->|SSH, låst nøkkel| WEB
-    ANS["ansible-oracle"] -->|setter opp| SERVER
-    MON --> WEB
-    VAKT --> WEB
-    VAKT -->|varsel| NTFY["ntfy + e-post"]
-    ADMIN["Administrator"] -->|SSH-tunnel| SERVER
+2. Create the Docker network and volumes. Both Compose files declare them as `external`, so they must exist first:
+
+   ```bash
+   docker network create docker-web-cicd_default
+   docker volume create monitoring_prometheus_data
+   docker volume create monitoring_grafana_data
+   ```
+
+3. Create the monitoring environment file and set a strong Grafana admin password. Grafana will not start without `GRAFANA_PASSWORD`:
+
+   ```bash
+   cp monitoring/.env.example monitoring/.env
+   # Edit monitoring/.env and set GRAFANA_PASSWORD
+   ```
+
+4. Optional: enable the Gitleaks pre-commit hook (once per machine):
+
+   ```bash
+   pre-commit install
+   ```
+
+## Usage
+
+### Run locally
+
+Start the monitoring stack:
+
+```bash
+docker compose -p monitoring -f monitoring/compose.yaml up -d
 ```
 
-Det fulle diagrammet med porter, nettverk og testserveren står i [docs/architecture.md](docs/architecture.md#2-diagram).
+Build and start the website the same way `scripts/deploy.sh` does on the server:
 
-## Pipeline
+```bash
+docker build -t nginx-website:local .
+IMAGE_NAME=nginx-website IMAGE_TAG=local docker compose -p docker-web-cicd up -d
+```
 
-Kjører ved push og pull request mot `main`. Deploy skjer bare ved push til `main`. Feiler et steg, stopper resten.
+Verify that everything is running:
 
-| Steg | Hva skjer |
+```bash
+./scripts/health-check.sh
+```
+
+| Service | URL |
 | :--- | :--- |
-| 1. Gitleaks | Leter etter hemmeligheter i hele Git-historikken |
-| 2. Trivy (oppsett) | Sjekker oppsettfilene, blant annet Dockerfile |
-| 3. Validering | Sjekker Compose-filene, Nginx og Prometheus |
-| 4. Bygg | Bygger imaget |
-| 5. Trivy (image) | Skanner imaget for kjente sårbarheter |
-| 6. GHCR | Pusher imaget (bare ved push) |
-| 7. Deploy | Kjører `deploy.sh` over SSH: henter koden, bygger, starter, sjekker, ruller tilbake ved feil. Én deploy om gangen |
+| Website | http://localhost:8082 |
+| Grafana | http://localhost:3000 (user `admin`, password from `GRAFANA_PASSWORD`) |
+| Prometheus | http://localhost:9090 |
+| Node Exporter | http://localhost:9100/metrics |
 
-Detaljer: [docs/architecture.md](docs/architecture.md#6-cicd).
+All published ports are bound to `127.0.0.1`. Blackbox Exporter is only reachable inside the Docker network.
 
-## Sikkerhet
+### Deploy to production
 
-1. Gitleaks og Trivy stopper pipelinen ved funn med alvorlighet `HIGH` eller `CRITICAL`.
-2. Nginx kjører som brukeren `nginx`, ikke root, og sender sikkerhetsheaders.
-3. Bare port 22 er åpen mot internett. Alle Docker-porter er bundet til `127.0.0.1`, og tjenestene nås via SSH-tunnel.
-4. Deploy-nøkkelen kan bare kjøre `deploy.sh`. Full admin-tilgang til serveren ligger ikke i GitHub.
-5. Hemmeligheter ligger i GitHub Secrets og i `monitoring/.env` på serveren, aldri i Git.
-6. Images fra andre har fast versjon, og alle containere har minnegrense.
+1. Make your change on a branch and open a pull request against `main`. The pipeline runs all checks but does not deploy.
+2. Merge to `main`. The `deploy` job connects to the server over SSH and runs `deploy.sh`, which:
+   - runs `git pull --ff-only`,
+   - builds the image as `nginx-website:local`,
+   - restarts the website and checks that it responds,
+   - tags a healthy build as `nginx-website:previous`, or rolls back to the previous image if the health check fails.
+3. Check the job log in GitHub Actions for `Deploy OK`, or `Deploy failed, rolling back` followed by `Rolled back`.
 
-Mer: [docs/architecture.md](docs/architecture.md#9-sikkerhet).
+To re-run a deploy, use **Re-run jobs** on the workflow run in GitHub Actions. The production folder on the server must never be edited by hand.
 
-## Viktigste begrensninger
+### Access the server
 
-1. **Rollback gjelder bare imaget, ikke koden.** Koden fra `git pull` blir liggende.
-2. **Trivy skanner imaget i CI, ikke det som kjører på serveren.** Serveren bygger sitt eget senere, så pakkene kan være annerledes.
-3. **Skanningen av imaget slipper gjennom sårbarheter uten rettelse** (`--ignore-unfixed`) og alt under `HIGH`.
-4. **Endringer i `scripts/deploy.sh` gjelder ikke av seg selv.** Serveren kjører kopien `~/deploy.sh`, som oppdateres med `deploy.yml` i ansible-oracle.
+Only port 22 is open. Reach the services through an SSH tunnel:
 
-Alle begrensningene: [docs/architecture.md](docs/architecture.md#10-kjente-begrensninger).
+```bash
+ssh -L 8082:localhost:8082 -L 3000:localhost:3000 -L 9090:localhost:9090 <user>@<server-ip>
+```
 
-## Dokumentasjon
+On the server, `scripts/health-check.sh` runs the health checks and `scripts/diagnose.sh` prints a read-only status report (memory, disk, containers, ports, logs and Git status).
 
-- [docs/architecture.md](docs/architecture.md): hvordan alt er bygget opp. Containere, CI/CD, overvåking, sikkerhet, mappestruktur og alle begrensninger.
-- [docs/operations.md](docs/operations.md): drift. SSH-tunnel, deploy, daglig sjekk, vedlikehold, feilsøking og hvordan du kjører alt lokalt.
+## Technology and Features
+
+### Features
+
+- **Automated CI/CD** with GitHub Actions on every push and pull request to `main`. Deploys run only on push to `main`, one at a time.
+- **Security checks in the pipeline:** Gitleaks scans the full Git history for secrets, and Trivy scans the configuration and the built image. Findings rated `HIGH` or `CRITICAL` stop the pipeline.
+- **Configuration validation** of both Compose files, the Nginx configuration and the Prometheus configuration.
+- **Multi-architecture image** (`linux/amd64`, `linux/arm64`) pushed to GitHub Container Registry on push.
+- **Health check and rollback** in `deploy.sh`. Only a build that passes the health check becomes the rollback image.
+- **Hardened Nginx:** runs as the non-root `nginx` user, hides its version and sends security headers.
+- **Locked-down deploy key:** the key stored in GitHub can only run `deploy.sh` on the server.
+- **Monitoring** of CPU, memory, disk and website availability with a provisioned Grafana dashboard.
+- **Resource limits:** every container has a memory limit, and third-party images are pinned to fixed versions.
+
+### Technologies
+
+| Area | Tools |
+| :--- | :--- |
+| Web server | Nginx 1.31 (Alpine), HTML, CSS, JavaScript |
+| Containers | Docker, Docker Compose, Docker Buildx |
+| CI/CD | GitHub Actions, GitHub Container Registry |
+| Security | Gitleaks, Trivy, pre-commit |
+| Monitoring | Prometheus, Grafana, Node Exporter, Blackbox Exporter |
+| Hosting | Oracle Cloud Always Free, Ubuntu 24.04 |
+| Scripting | Bash |
+
+### Project structure
+
+```text
+.
+├── .github/workflows/ci.yml   # CI/CD pipeline
+├── Dockerfile                 # Nginx image
+├── compose.yaml               # Website service
+├── html/                      # Static website
+├── nginx/default.conf         # Nginx configuration
+├── monitoring/                # Prometheus, Grafana and exporters
+└── scripts/                   # deploy.sh, health-check.sh, diagnose.sh
+```
+
+### Related projects
+
+| Project | Role |
+| :--- | :--- |
+| [ansible-oracle](https://github.com/Eriksomethingsomething/ansible-oracle) | Provisions and hardens the server with Ansible, and creates a test server with Terraform |
+| **docker-web-cicd** (this project) | Builds, tests and deploys the website |
+| [oppetidsvakt](https://github.com/Eriksomethingsomething/oppetidsvakt) | Monitors the website and sends alerts by push notification and email |
+
+### Known limitations
+
+- Rollback restores the previous image, not the code. The code from `git pull` stays on the server.
+- Trivy scans the image built in CI, not the image the server builds later, so installed packages may differ.
+- The image scan ignores vulnerabilities without an available fix (`--ignore-unfixed`) and anything below `HIGH`.
+- Changes to `scripts/deploy.sh` are not applied automatically. The server runs its own copy, `~/deploy.sh`, which is updated by the `deploy.yml` playbook in ansible-oracle.
+- Changes in `monitoring/` reach the server on the next deploy, but the monitoring stack must be restarted manually.
+
+## Contributing and License
+
+### Contributing
+
+Bug reports and suggestions are welcome through [GitHub Issues](https://github.com/Eriksomethingsomething/docker-web-cicd/issues).
+
+To contribute a change:
+
+1. Fork the repository and create a branch from `main`.
+2. Install the pre-commit hook with `pre-commit install`.
+3. Test your change locally as described under [Usage](#usage).
+4. Open a pull request against `main`. All pipeline checks must pass before it can be merged.
+
+Never commit secrets. Use `monitoring/.env` locally and GitHub Secrets in CI.
+
+### License
+
+This project does not currently include a license file. Without a license, all rights are reserved by the author.
