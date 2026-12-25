@@ -6,6 +6,24 @@
 
 A static website (the "TRAILBOUND" demo store) served by Nginx in a Docker container on an Oracle Cloud Always Free server (Ubuntu 24.04). Every push to `main` is scanned for secrets and misconfigurations, built, and deployed automatically over SSH, with a health check and automatic rollback. Prometheus and Grafana monitor both the server and the website.
 
+```mermaid
+flowchart LR
+    dev["Developer"] -->|"push / pull request"| checks
+    subgraph gha["GitHub Actions"]
+        checks["Gitleaks, Trivy and config validation"] --> build["Build image (amd64, arm64)"]
+    end
+    build -->|"push to main"| ghcr[("GitHub Container Registry")]
+    build -->|"push to main: SSH runs deploy.sh"| deploy
+    subgraph server["Oracle Cloud server (Ubuntu 24.04)"]
+        deploy["deploy.sh: git pull, docker build, health check, rollback"] --> web["Nginx container (website)"]
+        prom["Prometheus"] --> node["Node Exporter"]
+        prom --> bb["Blackbox Exporter"]
+        bb -->|"HTTP probe"| web
+        graf["Grafana"] --> prom
+    end
+    you["You"] -->|"SSH tunnel, port 22"| server
+```
+
 ## Getting Started
 
 ### Prerequisites
