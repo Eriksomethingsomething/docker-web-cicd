@@ -48,6 +48,12 @@ services:
 
   blackbox-exporter:
     image: prom/blackbox-exporter:v0.29.1
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     container_name: blackbox-exporter
     mem_limit: 64m
     restart: unless-stopped
