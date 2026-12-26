@@ -6,7 +6,10 @@ export IMAGE_NAME=nginx-website
 check() { for i in $(seq 1 30); do curl -fsS "$URL" >/dev/null && return 0; sleep 2; done; return 1; }
 
 git pull --ff-only || exit 1
-docker build -t nginx-website:local . || exit 1
+REGISTRY_IMAGE=ghcr.io/eriksomethingsomething/docker-web-cicd/nginx-website
+SHA=$(git rev-parse HEAD) || exit 1
+docker pull "$REGISTRY_IMAGE:$SHA" || exit 1
+docker tag "$REGISTRY_IMAGE:$SHA" nginx-website:local || exit 1
 
 if IMAGE_TAG=local docker compose -p docker-web-cicd up -d --force-recreate && check; then
   # Bare en versjon som har bestått sjekken, blir reserve
