@@ -1,0 +1,39 @@
+name: Ukentlig skann av overvåking
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  skann:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hent koden
+        uses: actions/checkout@v4
+
+      - name: Finn imagene
+        env:
+          GRAFANA_PASSWORD: ci-validation-token
+        run: |
+          docker compose -f monitoring/compose.yaml config --images > images.txt
+          cat images.txt
+
+      - name: Vis HIGH og CRITICAL
+        run: |
+          for image in $(cat images.txt); do
+            docker run --rm -v trivy-cache:/root/.cache \
+              ghcr.io/aquasecurity/trivy:0.77.0 image \
+              --severity HIGH,CRITICAL "$image"
+          done
+
+      - name: Stopp ved CRITICAL
+        run: |
+          for image in $(cat images.txt); do
+            docker run --rm -v trivy-cache:/root/.cache \
+              ghcr.io/aquasecurity/trivy:0.77.0 image \
+              --severity CRITICAL --exit-code 1 "$image"
+          done
