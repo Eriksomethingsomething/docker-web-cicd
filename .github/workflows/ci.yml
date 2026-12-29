@@ -60,7 +60,7 @@ jobs:
           docker run --rm \
             --entrypoint promtool \
             -v "$PWD/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
-            prom/prometheus:v3.16.0 \
+            prom/prometheus:v3.17.0 \
             check config /etc/prometheus/prometheus.yml
 
       - name: Build Docker image
