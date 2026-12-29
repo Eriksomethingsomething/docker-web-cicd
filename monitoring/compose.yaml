@@ -1,6 +1,6 @@
 services:
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     container_name: prometheus
     mem_limit: 256m
     ports:
@@ -15,7 +15,7 @@ services:
       - monitoring
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.1
     container_name: grafana
     mem_limit: 384m
     ports:
